@@ -52,6 +52,8 @@ const DE: Dictionary = {
   restore_3: '„Enthaltene Medien ebenfalls wiederherstellen“ anhaken, damit die Audiodateien kopiert werden.',
   restore_4: '„Nur Inhalte wiederherstellen“ ausgeschaltet lassen: nur eine vollständige Wiederherstellung übernimmt die RFID-Karten. („Nur Inhalte“ behält die Box-Einstellungen, lässt aber die Karten weg.)',
   restore_5: 'Wiederherstellen, dann mit dem Admin-Passwort anmelden und dich bei Spotify, Audible und anderen Diensten neu anmelden.',
+  restore_guide: 'Umstieg von Classic (Dokumentation von MuPiBox NG)',
+  restore_safe: 'Wie die offizielle Umstiegsanleitung rät: das Classic-Backup aufheben, NG zuerst auf einer zweiten SD-Karte ausprobieren und die Classic-Karte erst ausmustern, wenn NG im Alltag läuft.',
   report_title: 'Protokoll der Umwandlung',
   about_title: 'Was umgewandelt wird',
   about_1: 'Kategorien (Hörspiele, Musik, Sonstiges) mit einem Medieneintrag pro Classic-Kachel; Kacheln mit mehreren Quellen werden zu gemischten NG-Sammlungen.',

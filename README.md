@@ -63,7 +63,24 @@ it got as a percent; the track is found by Classic's order of the folder's files
 from the track's length (MP3, FLAC, WAV, M4A/M4B, Ogg Vorbis and Opus are read; for other files NG starts at the
 beginning of the track). That needs the audio files in the backup (a full backup). NG then shows the albums in its
 resume row ("Continue listening" option), and playing one there goes on where Classic stopped. A folder played
-on its own starts from the beginning in NG.
+on its own starts from the beginning in NG, even when skipping to the saved track (checked with NG 1.1.0).
+
+### The official migration guide
+
+The NG documentation's [migration from Classic](https://docs.mupibox.de/ng/en/migration-classic/) offers no
+importer: it says a Classic configuration is not an NG backup and must not be loaded into the NG restore as it
+is, and it recommends setting the content, sources and cards up again by hand. MuPiVerter is the alternative to
+that manual work. It does not load the Classic backup into NG. It writes a new NG backup in NG's own format, which
+CI restores into the real NG server and plays from (see below). It is not made or supported by the MuPiBox team.
+
+The guide's advice still holds:
+
+- Keep the complete Classic backup, and your own audio files and covers.
+- Try NG on a second SD card first, so that the Classic card stays bootable unchanged. Retire it only after NG
+  has worked through everyday use.
+- Sign in to Spotify and the other services again in NG, and set up NAS shares, parental control, buttons and
+  GPIO again. MuPiVerter does not convert these settings.
+- Make an NG backup of the box once it runs.
 
 ### Two targets
 
