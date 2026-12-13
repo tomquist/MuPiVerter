@@ -98,6 +98,12 @@ func must(err error, what string) {
 	}
 }
 
+// The JSON sections of NG 1.1.0's store.BoxSettings.
+var boxSettingsSections = []string{"language", "admin_language", "tts", "power", "audio", "output", "display", "illumination",
+	"content_display", "wifi", "bluetooth", "providers", "parental_control", "services", "samba", "mupihat", "onoff_shim",
+	"power_button", "system", "rfid", "buttons", "rotary", "fan", "smart_home", "remote_access", "theme", "custom_theme",
+	"player", "update"}
+
 func main() {
 	schemaPath := flag.String("schema", "", "schema JSON from tools/dump-schema.ts")
 	contentsOnly := flag.Bool("contents-only", false, "restore contents only (keep the box settings)")
@@ -348,6 +354,17 @@ func main() {
 		for _, key := range []string{"language", "admin_language"} {
 			if v, _ := bs[key].(string); v == "" || (key == "admin_language" && !langs[v]) {
 				fail("box.settings: %s is missing or invalid (%v)", key, bs[key])
+			}
+		}
+		// NG validates the stored settings as they are (it fills in nothing): every section must be there
+		for _, section := range boxSettingsSections {
+			if _, ok := bs[section]; !ok && !*contentsOnly {
+				fail("box.settings has no %q: NG would refuse it (invalid restored settings)", section)
+			}
+		}
+		if display, ok := bs["display"].(map[string]any); ok {
+			if b, _ := display["brightness"].(float64); b < 1 || b > 100 {
+				fail("invalid restored settings: display.brightness must be 1..100 (%v)", display["brightness"])
 			}
 		}
 		if audio, ok := bs["audio"].(map[string]any); ok {

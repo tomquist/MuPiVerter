@@ -5,8 +5,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { convert } from '../src/convert.ts'
-import { SQL } from './env.ts'
+import { convert, LANGUAGES } from '../src/convert.ts'
+import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
+import { scalar } from '../src/ng-schema.ts'
+import { SQL, zip } from './env.ts'
 import { ardFetch, makeClassicZip, makeRealShapedZip } from './fixtures.ts'
 import { NG_DIR, NgServer } from './ng-real.ts'
 
@@ -29,6 +31,20 @@ async function server(name: string): Promise<NgServer> {
   const ng = await NgServer.start(name)
   servers.push(ng)
   return ng
+}
+
+/** A setting of an NG backup's database. */
+async function backupSetting(backup: Blob, key: string): Promise<unknown> {
+  const reader = new zip.ZipReader(new zip.BlobReader(backup))
+  const entry = (await reader.getEntries()).find((e) => e.filename === 'database/mupibox.db')
+  assert.ok(entry && !entry.directory)
+  const db = new SQL.Database(await entry.getData(new zip.Uint8ArrayWriter()))
+  await reader.close()
+  try {
+    return scalar(db, 'SELECT value FROM settings WHERE key=?', [key])
+  } finally {
+    db.close()
+  }
 }
 
 async function fullConversion(): Promise<Blob> {
@@ -68,6 +84,11 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     keep('full-rfid.json', rfid.body)
     const settings = await ng.get('/api/admin/settings')
     keep('full-settings.json', settings.body)
+    keep('full-first-run.json', (await ng.get('/api/admin/first-run')).body)
+    const restoredSettings = JSON.parse(String(await backupSetting(await ng.downloadBackup(), 'box.settings')))
+    assert.equal(restoredSettings.language, 'de')
+    assert.equal(restoredSettings.audio.startup_volume, 40)
+    assert.equal(restoredSettings.audio.max_volume, 80)
     keep('full-home.json', (await ng.get('/api/home')).body)
     keep('full-library.json', (await ng.get('/api/library')).body)
 
@@ -101,6 +122,13 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     await ng.setPassword('Vorher123')
     const own = await ng.downloadBackup()
     if (OUT) fs.writeFileSync(path.join(OUT, 'ng-own-backup.zip'), Buffer.from(await own.arrayBuffer()))
+    // the settings template of fresh conversions is what this NG writes on a fresh box
+    const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
+    assert.deepEqual(
+      { ...fresh, language: '', admin_language: '', tts: { ...fresh.tts, language: '' } },
+      { ...NG_DEFAULT_BOX_SETTINGS, language: '', admin_language: '', tts: { ...NG_DEFAULT_BOX_SETTINGS.tts, language: '' } },
+      'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts',
+    )
     const out = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), baseFile: own, options: { mode: 'append', resolveArd: false }, now: NOW })
     assert.ok(out.result)
     keep('merge-report.json', out.report)
@@ -111,6 +139,22 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     const nav = JSON.stringify((await ng.get('/api/admin/navigation')).body)
     keep('merge-navigation.json', nav)
     assert.ok(nav.includes('Die drei ???'))
+  })
+
+  it('restores a conversion in every language', async () => {
+    const ng = await server('languages')
+    await ng.setPassword(PASSWORD)
+    const classicFile = new Blob([JSON.stringify([{ type: 'radio', category: 'music', artist: 'Radio', title: 'Sender', id: 'http://example.org/stream.mp3' }])])
+    for (const language of LANGUAGES) {
+      const out = await convert({ SQL, classicFile, options: { language, adminPassword: PASSWORD }, now: NOW })
+      assert.ok(out.result)
+      await ng.login(PASSWORD)
+      const restored = await ng.restore(out.result)
+      assert.equal(restored.status, 200, `${language}: ${restored.text}\n${ng.log()}`)
+      await ng.login(PASSWORD)
+      const settings = JSON.parse(String(await backupSetting(await ng.downloadBackup(), 'box.settings')))
+      assert.equal(settings.language, language)
+    }
   })
 
   it('restores a backup shaped like a real Classic backup', async () => {

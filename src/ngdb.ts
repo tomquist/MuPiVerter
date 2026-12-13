@@ -1,5 +1,6 @@
 // Writes a conversion plan into an NG database: a fresh one, or the database of an NG backup (merge).
 import type { Database, SqlJsStatic } from 'sql.js'
+import { NG_DEFAULT_BOX_SETTINGS } from './ng-default-settings.ts'
 import { all, createDatabase, migrate, NG_SCHEMA_VERSION, rfc3339Nano, scalar, schemaVersion } from './ng-schema.ts'
 import type { Plan } from './plan.ts'
 import type { Note } from './types.ts'
@@ -61,6 +62,22 @@ export function readBoxLanguages(db: Database): { language: string; admin_langua
   }
 }
 
+/**
+ * box.settings of a fresh box: NG's defaults with the language and the volumes of the conversion. NG checks the
+ * stored object as it is when it restores a backup, so every value must be present.
+ */
+export function boxSettings(plan: Pick<Plan, 'language' | 'audio'>): Record<string, unknown> {
+  const defaults = NG_DEFAULT_BOX_SETTINGS
+  return {
+    ...structuredClone(defaults),
+    language: plan.language,
+    admin_language: plan.language,
+    tts: { ...defaults.tts, language: plan.language },
+    // absolute volumes (startup_volume_relative is off in NG's defaults), on the same 0–100 scale as Classic
+    audio: plan.audio ? { ...defaults.audio, ...plan.audio } : { ...defaults.audio },
+  }
+}
+
 /** Writes `plan` into a new database or into `options.base`. Owns (and closes) the database. */
 export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOptions): WrittenDatabase {
   const now = options.now ?? new Date()
@@ -83,8 +100,7 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
       if (!box) throw new Error('The NG backup has no box settings (box.settings); NG would refuse to restore it.')
       languages = [box.admin_language || box.language, box.language].filter((l) => VALID_ID.test(l))
     } else {
-      const settings = { language: plan.language, admin_language: plan.language, ...(plan.audio ? { audio: plan.audio } : {}) }
-      db.run('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)', ['box.settings', JSON.stringify(settings), stamp])
+      db.run('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)', ['box.settings', JSON.stringify(boxSettings(plan)), stamp])
     }
     if (!languages.length) languages = [plan.language]
     languages = [...new Set(languages)]

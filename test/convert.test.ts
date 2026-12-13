@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 
 import type { Database, SqlValue } from 'sql.js'
 import { convert } from '../src/convert.ts'
+import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
 import { MIGRATIONS, PRELUDE } from '../src/ng-schema-data.ts'
 import { createDatabase, NG_SCHEMA_VERSION, schemaVersion, tableColumns } from '../src/ng-schema.ts'
 import { classifyEntryName } from '../src/ngzip.ts'
@@ -144,7 +145,13 @@ describe('conversion', () => {
 
     // settings
     const settings = Object.fromEntries(rows(db, 'SELECT key, value FROM settings').map((r) => [r.key, r.value]))
-    assert.deepEqual(JSON.parse(settings['box.settings']), { language: 'de', admin_language: 'de', audio: { startup_volume: 40, max_volume: 80 } })
+    const box = JSON.parse(settings['box.settings'])
+    assert.equal(box.language, 'de')
+    assert.equal(box.admin_language, 'de')
+    assert.equal(box.audio.startup_volume, 40)
+    assert.equal(box.audio.max_volume, 80)
+    assert.equal(box.display.brightness, NG_DEFAULT_BOX_SETTINGS.display.brightness)
+    assert.deepEqual(Object.keys(box), Object.keys(NG_DEFAULT_BOX_SETTINGS))
     assert.match(settings['admin.password_hash'], /^pbkdf2-sha256\$210000\$/)
     assert.equal(settings['box.id'], undefined)
 
@@ -303,7 +310,7 @@ describe('conversion', () => {
       for (const s of MIGRATIONS[v] ?? []) db.run(s)
       db.run('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', [v, '2026-01-01T00:00:00Z'])
     }
-    db.run("INSERT INTO settings VALUES('box.settings','{\"language\":\"en\",\"admin_language\":\"en\"}','2026-01-01T00:00:00Z')")
+    db.run("INSERT INTO settings VALUES('box.settings',?,'2026-01-01T00:00:00Z')", [JSON.stringify({ ...NG_DEFAULT_BOX_SETTINGS, language: 'en', admin_language: 'en' })])
     db.run("INSERT INTO settings VALUES('admin.password_hash',?,'2026-01-01T00:00:00Z')", [await hashAdminPassword('Passwort1', new Uint8Array(16), 210000)])
     const w = new zip.ZipWriter(new zip.BlobWriter())
     await w.add('manifest.json', new zip.TextReader(JSON.stringify({ format: 2, created_at: '2026-01-01T00:00:00Z', version: '1.0.0', includes_media: false, sections: ['database'] })))
