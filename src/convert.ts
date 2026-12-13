@@ -168,6 +168,7 @@ export async function convert({
       resumeCategory: !!options.resumeCategory,
       ardShows,
       ardFailed,
+      keepsSettings: !!base,
     })
     for (const n of preNotes) plan.report.add(n.level, n.text)
 

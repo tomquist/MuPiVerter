@@ -53,9 +53,9 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
 
   it('restores a converted full backup', async () => {
     const ng = await server('full')
-    keep('fresh-first-run.json', (await ng.request('GET', '/api/admin/first-run')).body)
-    keep('fresh-settings.json', (await ng.request('GET', '/api/admin/settings')).body)
     await ng.setPassword('Vorher123')
+    keep('fresh-first-run.json', (await ng.request('GET', '/api/admin/first-run')).body)
+    keep('fresh-settings.json', (await ng.get('/api/admin/settings')).body)
 
     const restored = await ng.restore(await fullConversion())
     keep('full-restore-response.json', { status: restored.status, body: restored.body ?? restored.text })

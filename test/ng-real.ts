@@ -125,7 +125,7 @@ export class NgServer {
 
   /** Sets the Admin password of a fresh box and logs in. */
   async setPassword(password: string): Promise<void> {
-    const r = await this.request('PUT', '/api/admin/password', { new_password: password, password })
+    const r = await this.request('PUT', '/api/admin/password', { new_password: password })
     if (r.status >= 300) throw new Error(`setting the admin password: HTTP ${r.status} ${r.text}`)
     await this.login(password)
   }

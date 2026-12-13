@@ -7,7 +7,7 @@ import { convert } from '../src/convert.ts'
 import { MIGRATIONS, PRELUDE } from '../src/ng-schema-data.ts'
 import { createDatabase, NG_SCHEMA_VERSION, schemaVersion, tableColumns } from '../src/ng-schema.ts'
 import { classifyEntryName } from '../src/ngzip.ts'
-import { normalizeMedium, normalizeUid } from '../src/plan.ts'
+import { audioSettings, normalizeMedium, normalizeUid } from '../src/plan.ts'
 import type { JsonObject } from '../src/types.ts'
 import { checkAdminPassword, hashAdminPassword, shortHash } from '../src/util.ts'
 import { SQL, zip } from './env.ts'
@@ -106,6 +106,16 @@ describe('helpers', () => {
     assert.equal(medium({ type: 'spotify', category: 'music', artist: 'A', title: 'B', id: 'x', artist_override: 'C' }).group, 'C')
   })
 
+  it('takes over the Classic volumes within the limits of NG', () => {
+    assert.deepEqual(audioSettings({ startVolume: '40', maxVolume: '80' }), { startup_volume: 40, max_volume: 80 })
+    assert.deepEqual(audioSettings({ startVolume: 90, maxVolume: 70 }), { startup_volume: 70, max_volume: 70 })
+    assert.deepEqual(audioSettings({ startVolume: '0', maxVolume: '0' }), { startup_volume: 0, max_volume: 1 })
+    assert.deepEqual(audioSettings({ maxVolume: '150' }), { startup_volume: 50, max_volume: 100 })
+    assert.deepEqual(audioSettings({ startVolume: '30' }), { startup_volume: 30, max_volume: 100 })
+    assert.equal(audioSettings({ startVolume: 'loud', maxVolume: '' }), null)
+    assert.equal(audioSettings({}), null)
+  })
+
   it('classifies archive names like NG', () => {
     assert.equal(classify('media/audiobook/a/b.mp3').section, 'media')
     assert.equal(classify('files/artwork/abc.png').section, 'artwork')
@@ -134,7 +144,7 @@ describe('conversion', () => {
 
     // settings
     const settings = Object.fromEntries(rows(db, 'SELECT key, value FROM settings').map((r) => [r.key, r.value]))
-    assert.deepEqual(JSON.parse(settings['box.settings']), { language: 'de', admin_language: 'de' })
+    assert.deepEqual(JSON.parse(settings['box.settings']), { language: 'de', admin_language: 'de', audio: { startup_volume: 40, max_volume: 80 } })
     assert.match(settings['admin.password_hash'], /^pbkdf2-sha256\$210000\$/)
     assert.equal(settings['box.id'], undefined)
 
@@ -195,7 +205,7 @@ describe('conversion', () => {
     assert.ok(row('spotify', 'Karten-Album'))
 
     const text = out.report.map((r) => r.text).join('\n')
-    for (const word of ['search queries', 'audiobooks are not available', 'Audible series', 'Jellyfin', 'flex tag', 'Box settings of Classic', 'user profile']) assert.ok(text.includes(word), word)
+    for (const word of ['search queries', 'audiobooks are not available', 'Audible series', 'Jellyfin', 'flex tag', 'Other box settings of Classic', 'Startup volume 40 and maximum volume 80', 'user profile']) assert.ok(text.includes(word), word)
     db.close()
 
     if (withGo) {
@@ -368,6 +378,16 @@ describe('restore harness', { skip: !withGo && 'Go is not installed' }, () => {
       return { name, data: out }
     })
     assert.match((await ngsim(badRow)).output, /below the media root/)
+
+    const badVolume = await copy(async (name, data) => {
+      if (name !== 'database/mupibox.db') return { name, data }
+      const db = new SQL.Database(data)
+      db.run(`UPDATE settings SET value='{"language":"de","admin_language":"de","audio":{"startup_volume":90,"max_volume":80}}' WHERE key='box.settings'`)
+      const out = db.export()
+      db.close()
+      return { name, data: out }
+    })
+    assert.match((await ngsim(badVolume)).output, /startup_volume must be between/)
     await reader.close()
   })
 })

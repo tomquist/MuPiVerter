@@ -83,7 +83,7 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
       if (!box) throw new Error('The NG backup has no box settings (box.settings); NG would refuse to restore it.')
       languages = [box.admin_language || box.language, box.language].filter((l) => VALID_ID.test(l))
     } else {
-      const settings = { language: plan.language, admin_language: plan.language }
+      const settings = { language: plan.language, admin_language: plan.language, ...(plan.audio ? { audio: plan.audio } : {}) }
       db.run('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)', ['box.settings', JSON.stringify(settings), stamp])
     }
     if (!languages.length) languages = [plan.language]

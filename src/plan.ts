@@ -247,8 +247,16 @@ export interface ArtworkFile {
   entry: FileEntry
 }
 
+/** NG's audio settings taken over from Classic (same 0–100 scale on both). */
+export interface AudioSettings {
+  startup_volume: number
+  max_volume: number
+}
+
 export interface Plan {
   language: Language
+  /** for a fresh NG box; a merge keeps the settings of the NG backup */
+  audio: AudioSettings | null
   categories: Category[]
   rfid: RfidCard[]
   artwork: ArtworkFile[]
@@ -263,6 +271,8 @@ export interface PlanOptions {
   /** numeric ARD show id -> URN; null when the lookup did not run */
   ardShows: Map<string, string> | null
   ardFailed: boolean
+  /** merging into an NG backup: its box settings stay */
+  keepsSettings?: boolean
 }
 
 const itemKey = (it: Medium & { category: string; group: string }): string => {
@@ -703,21 +713,44 @@ export async function buildPlan(classic: ClassicBackup, options: PlanOptions): P
   }
 
   // ---- what NG does not take over ------------------------------------------------------------------------------
+  let audio: AudioSettings | null = null
   if (classic.config) {
     const c = classic.config
-    const bits: string[] = []
     const mupibox = isObject(c.mupibox) ? c.mupibox : {}
-    if (str(mupibox.host)) bits.push(`host name "${str(mupibox.host)}"`)
-    if (mupibox.startVolume !== undefined) bits.push(`start volume ${mupibox.startVolume}`)
-    if (mupibox.maxVolume !== undefined) bits.push(`maximum volume ${mupibox.maxVolume}`)
-    report.info(`Box settings of Classic are not converted (NG has its own hardware, audio and parental control settings)${bits.length ? `; for reference: ${bits.join(', ')}` : ''}.`)
+    audio = audioSettings(mupibox)
+    if (audio) {
+      report.count('settings')
+      if (options.keepsSettings) {
+        report.info(`Classic volumes (startup ${audio.startup_volume}, maximum ${audio.max_volume}) were not applied: the settings of the NG backup are kept.`)
+        audio = null
+      } else {
+        report.info(`Startup volume ${audio.startup_volume} and maximum volume ${audio.max_volume} were taken over from Classic.`)
+      }
+    }
+    const host = str(mupibox.host)
+    report.info(`Other box settings of Classic are not converted (NG has its own hardware, display and parental control settings)${host ? `; the Classic host name was "${host}"` : ''}.`)
     if (isObject(c.spotify) && (c.spotify.clientId || c.spotify.username || c.spotify.refreshToken)) report.info('Spotify: sign in again in NG under Providers & services; Classic credentials are not portable.')
   }
   if (classic.users.length) report.info(`The backup holds ${classic.users.length} further Classic user profile(s); only the library of the active user is converted.`)
   if (classic.background) report.info('The own Classic theme background is not taken over; NG has its own themes.')
 
   const ordered = ['audiobook', 'music', 'other', 'resume'].map((k) => categories.get(k)).filter((c): c is Category => !!c)
-  return { language, categories: ordered, rfid, artwork, media, report }
+  return { language, audio, categories: ordered, rfid, artwork, media, report }
+}
+
+/** Classic's startVolume/maxVolume ("40", "80": percent, like NG's) as NG audio settings; null if unusable. */
+export function audioSettings(mupibox: JsonObject): AudioSettings | null {
+  const volume = (v: unknown) => {
+    const s = str(v)
+    return /^\d{1,3}$/.test(s) ? Number(s) : NaN
+  }
+  const max = volume(mupibox.maxVolume)
+  const start = volume(mupibox.startVolume)
+  if (Number.isNaN(max) && Number.isNaN(start)) return null
+  // NG: max_volume 1..100, startup_volume 0..max_volume
+  const max_volume = Number.isNaN(max) ? 100 : Math.min(100, Math.max(1, max))
+  const startup_volume = Number.isNaN(start) ? Math.min(50, max_volume) : Math.min(max_volume, start)
+  return { startup_volume, max_volume }
 }
 
 function spotifyItem(it: Item & { kind: 'spotify' }): SpotifyItem {

@@ -350,6 +350,16 @@ func main() {
 				fail("box.settings: %s is missing or invalid (%v)", key, bs[key])
 			}
 		}
+		if audio, ok := bs["audio"].(map[string]any); ok {
+			// ValidateBoxSettings: audio.max_volume must be 1..100, audio.startup_volume between 0 and max_volume
+			maxVolume, okMax := audio["max_volume"].(float64)
+			startVolume, okStart := audio["startup_volume"].(float64)
+			if !okMax || maxVolume != float64(int(maxVolume)) || maxVolume < 1 || maxVolume > 100 {
+				fail("audio.max_volume must be 1..100 (%v)", audio["max_volume"])
+			} else if !okStart || startVolume != float64(int(startVolume)) || startVolume < 0 || startVolume > maxVolume {
+				fail("audio.startup_volume must be between 0 and max_volume (%v)", audio["startup_volume"])
+			}
+		}
 		if *contentsOnly && !strings.Contains(boxSettings, "live-box") {
 			fail("contents-only restore changed the box settings")
 		}
