@@ -5,13 +5,13 @@
 export const NG_SCHEMA_VERSION = 28
 export const NG_VERSION = '1.1.0'
 
-export const PRELUDE = [
+export const PRELUDE: readonly string[] = [
   "PRAGMA foreign_keys=ON",
   "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
 ]
 
 /** migrations[n] = statements of migration n (the version row is inserted after them). */
-export const MIGRATIONS = {
+export const MIGRATIONS: Readonly<Record<number, readonly string[]>> = {
   1: [
     "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE TABLE navigation_nodes(\n     id TEXT PRIMARY KEY,\n     parent_id TEXT REFERENCES navigation_nodes(id) ON DELETE CASCADE,\n     node_type TEXT NOT NULL CHECK(node_type IN ('category','row')),\n     sort_order INTEGER NOT NULL,\n     enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),\n     provider TEXT NOT NULL DEFAULT ''\n   )",
@@ -150,6 +150,6 @@ export const MIGRATIONS = {
   ]
 }
 
-export const POST_MIGRATION = [
+export const POST_MIGRATION: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS audible_cloud_positions(\n            asin TEXT PRIMARY KEY,\n            position_ms INTEGER NOT NULL,\n            updated_at TEXT NOT NULL\n        )"
 ]

@@ -1,32 +1,45 @@
 // Writes a conversion plan into an NG database: a fresh one, or the database of an NG backup (merge).
-import { createDatabase, migrate, NG_SCHEMA_VERSION, rfc3339Nano, scalar, schemaVersion } from './ng-schema.js'
-import { randomBytes, toHex } from './util.js'
-import { LANGUAGES } from './plan.js'
+import type { Database, SqlJsStatic } from 'sql.js'
+import { all, createDatabase, migrate, NG_SCHEMA_VERSION, rfc3339Nano, scalar, schemaVersion } from './ng-schema.ts'
+import type { Plan } from './plan.ts'
+import type { Note } from './types.ts'
+import { errorMessage, randomBytes, toHex } from './util.ts'
 
 const VALID_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
-function all(db, sql, params = []) {
-  const stmt = db.prepare(sql)
-  const rows = []
-  try {
-    stmt.bind(params)
-    while (stmt.step()) rows.push(stmt.getAsObject())
-  } finally {
-    stmt.free()
-  }
-  return rows
+export interface BaseDatabase {
+  db: Database
+  /** schema version the database had in the NG backup */
+  version: number
+}
+
+export interface WriteOptions {
+  base: BaseDatabase | null
+  mode: 'append' | 'replace'
+  /** admin password hash to set, or '' to keep the one of the base */
+  adminHash: string
+  now?: Date
+}
+
+export interface WrittenDatabase {
+  bytes: Uint8Array
+  notes: Note[]
+  schema: number
+  rowsWritten: number
+  cardsWritten: number
+  languages: string[]
 }
 
 /** Opens the database of an NG backup and checks it the way NG's restore does. */
-export function openBaseDatabase(SQL, bytes) {
-  let db
+export function openBaseDatabase(SQL: SqlJsStatic, bytes: Uint8Array): BaseDatabase {
+  let db: Database | undefined
   try {
     db = new SQL.Database(bytes)
     const check = scalar(db, 'PRAGMA integrity_check')
     if (check !== 'ok') throw new Error(`integrity check: ${check}`)
   } catch (error) {
     db?.close()
-    throw new Error(`The database of the NG backup cannot be used: ${error.message}`)
+    throw new Error(`The database of the NG backup cannot be used: ${errorMessage(error)}`)
   }
   const version = schemaVersion(db)
   if (version === 0) {
@@ -37,9 +50,9 @@ export function openBaseDatabase(SQL, bytes) {
 }
 
 /** Language settings of an NG database (box.settings), or null. */
-export function readBoxLanguages(db) {
+export function readBoxLanguages(db: Database): { language: string; admin_language: string } | null {
   const value = scalar(db, "SELECT value FROM settings WHERE key='box.settings'")
-  if (!value) return null
+  if (typeof value !== 'string' || !value) return null
   try {
     const s = JSON.parse(value)
     return { language: String(s.language ?? ''), admin_language: String(s.admin_language ?? '') }
@@ -48,15 +61,11 @@ export function readBoxLanguages(db) {
   }
 }
 
-/**
- * @param plan     from buildPlan
- * @param options  { base: {db, version} | null, mode: 'append' | 'replace', adminHash: string | '', now: Date }
- * @returns { bytes: Uint8Array, notes: [{level,text}], schema: number }
- */
-export function writeDatabase(SQL, plan, options) {
+/** Writes `plan` into a new database or into `options.base`. Owns (and closes) the database. */
+export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOptions): WrittenDatabase {
   const now = options.now ?? new Date()
   const stamp = rfc3339Nano(now)
-  const notes = []
+  const notes: Note[] = []
   const db = options.base ? options.base.db : createDatabase(SQL, now)
   try {
     if (options.base) {
@@ -68,7 +77,7 @@ export function writeDatabase(SQL, plan, options) {
     db.run('BEGIN')
 
     // ---- settings --------------------------------------------------------------------------------------------------
-    let languages = [plan.language]
+    let languages: string[] = [plan.language]
     if (options.base) {
       const box = readBoxLanguages(db)
       if (!box) throw new Error('The NG backup has no box settings (box.settings); NG would refuse to restore it.')
@@ -97,11 +106,11 @@ export function writeDatabase(SQL, plan, options) {
     }
 
     // ---- ids -----------------------------------------------------------------------------------------------------
-    const usedIds = new Set(all(db, 'SELECT id FROM navigation_nodes').map((r) => r.id))
+    const usedIds = new Set(all(db, 'SELECT id FROM navigation_nodes').map((r) => String(r.id)))
     const base36 = now.getTime()
     let counter = 0
-    const nextId = (prefix) => {
-      let id
+    const nextId = (prefix: string): string => {
+      let id: string
       do {
         counter++
         id = `${prefix}-${base36}-${counter}`
@@ -117,10 +126,10 @@ export function writeDatabase(SQL, plan, options) {
       'INSERT INTO navigation_nodes(id,parent_id,node_type,sort_order,enabled,provider,source_type,source_ref,sort_mode,display_mode,flatten_children,collection,offline_cache_mode,child_offline_downloads) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?)',
     )
     const insertLabel = db.prepare('INSERT INTO navigation_labels(node_id,language,label) VALUES(?,?,?)')
-    const labelNode = (id, text) => {
+    const labelNode = (id: string, text: string) => {
       for (const language of languages) insertLabel.run([id, language, text])
     }
-    const existingSpotify = new Set(all(db, 'SELECT id FROM spotify_content_items').map((r) => r.id))
+    const existingSpotify = new Set(all(db, 'SELECT id FROM spotify_content_items').map((r) => String(r.id)))
     const insertSpotify = db.prepare(
       'INSERT INTO spotify_content_items(id,row_id,provider_type,provider_id,provider_uri,provider_name,display_name,sort_order,created_at,artwork_url,artwork_cache_path,playback_sort) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     )
@@ -130,13 +139,13 @@ export function writeDatabase(SQL, plan, options) {
     let rowsWritten = 0
     try {
       for (const category of plan.categories) {
-        let categoryId = null
+        let categoryId: string | null = null
         let rowOrder = 0
         if (options.base && options.mode !== 'replace') {
           const wanted = category.label.toLocaleLowerCase()
           const match = existingCategories.find((c) => String(c.label ?? '').toLocaleLowerCase() === wanted)
           if (match) {
-            categoryId = match.id
+            categoryId = String(match.id)
             rowOrder = Number(scalar(db, 'SELECT COALESCE(MAX(sort_order),-1) FROM navigation_nodes WHERE parent_id=?', [categoryId])) + 1
             notes.push({ level: 'info', text: `The Classic category "${category.label}" was added to the existing NG category of that name.` })
           }
@@ -147,11 +156,12 @@ export function writeDatabase(SQL, plan, options) {
           labelNode(categoryId, category.label)
         }
         // ids first: mixed collections name their members
-        for (const row of category.rows) row.id = nextId('media')
+        const rowIds = new Map(category.rows.map((row) => [row, (row.id = nextId('media'))]))
         for (const row of category.rows) {
-          if (row.members) row.source_ref = JSON.stringify(row.members.map((m) => m.id))
+          const rowId = rowIds.get(row) ?? ''
+          if (row.members) row.source_ref = JSON.stringify(row.members.map((m) => rowIds.get(m)))
           insertNode.run([
-            row.id,
+            rowId,
             categoryId,
             'row',
             rowOrder++,
@@ -165,7 +175,7 @@ export function writeDatabase(SQL, plan, options) {
             row.offline_cache_mode,
             row.child_offline_downloads ? 1 : 0,
           ])
-          labelNode(row.id, row.label)
+          labelNode(rowId, row.label)
           rowsWritten++
           row.spotify.forEach((item, index) => {
             if (existingSpotify.has(item.id)) {
@@ -173,10 +183,10 @@ export function writeDatabase(SQL, plan, options) {
               return
             }
             existingSpotify.add(item.id)
-            insertSpotify.run([item.id, row.id, item.provider_type, item.provider_id, item.provider_uri, item.provider_name, item.display_name, index, stamp, item.artwork_url, '', item.playback_sort])
+            insertSpotify.run([item.id, rowId, item.provider_type, item.provider_id, item.provider_uri, item.provider_name, item.display_name, index, stamp, item.artwork_url, '', item.playback_sort])
           })
           row.radio.forEach((station, index) => {
-            insertRadio.run([station.id, row.id, station.name, station.display_name, station.stream_url, index, stamp, station.artwork_url, station.artwork_cache_path])
+            insertRadio.run([station.id, rowId, station.name, station.display_name, station.stream_url, index, stamp, station.artwork_url, station.artwork_cache_path])
           })
         }
       }
@@ -195,7 +205,7 @@ export function writeDatabase(SQL, plan, options) {
         const targetId = typeof card.target_id === 'object' ? card.target_id.id : card.target_id
         if (!targetId) continue
         const existing = scalar(db, 'SELECT id FROM rfid_bindings WHERE tag_uid=?', [card.tag_uid])
-        if (existing) {
+        if (existing !== undefined && existing !== null) {
           if (options.mode === 'replace') {
             db.run('DELETE FROM rfid_bindings WHERE id=?', [existing])
           } else {
@@ -232,4 +242,3 @@ export function writeDatabase(SQL, plan, options) {
   }
 }
 
-export { LANGUAGES }

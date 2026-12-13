@@ -1,11 +1,21 @@
 // The web page: collects the files and options, runs the converter in this tab and offers the result.
-import * as zip from './vendor/zip.js/zip.min.js'
-import { convert } from './src/convert.js'
-import { checkAdminPassword } from './src/util.js'
+import initSqlJs, { type SqlJsStatic } from 'sql.js'
+import sqlWasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url'
+import { convert, type ConvertOptions, type ConvertResult, type Phase } from './convert.ts'
+import type { Level } from './types.ts'
+import { checkAdminPassword, errorMessage } from './util.ts'
+import './styles.css'
 
-zip.configure({ useWebWorkers: false })
+// File System Access API (Chromium); not in TypeScript's DOM types yet
+declare global {
+  interface Window {
+    showSaveFilePicker?: (options: { suggestedName?: string; types?: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>
+  }
+}
 
-const DE = {
+type Dictionary = Record<string, string>
+
+const DE: Dictionary = {
   tagline: 'MuPiBox-Classic-Backup → MuPiBox-NG-Backup',
   privacy: 'Alles passiert in diesem Browser-Tab. Dein Backup wird nirgendwohin hochgeladen.',
   classic_title: 'Classic-Backup',
@@ -66,7 +76,7 @@ const DE = {
   level_info: 'Info',
   env_error: 'Dieser Browser kann den Konverter nicht ausführen (WebAssembly, Streams und WebCrypto werden benötigt; die Seite muss über https:// oder http://localhost geöffnet werden).',
 }
-const EN = {
+const EN: Dictionary = {
   m_no_classic: 'Choose the Classic backup first.',
   m_no_base: 'Choose the NG backup to merge into.',
   m_password_mismatch: 'The two passwords differ.',
@@ -86,11 +96,16 @@ const EN = {
   env_error: 'This browser cannot run the converter (it needs WebAssembly, streams and WebCrypto, and the page must be opened via https:// or http://localhost).',
 }
 
-const $ = (id) => document.getElementById(id)
-const originals = new Map()
+function $<T extends HTMLElement = HTMLElement>(id: string): T {
+  const el = document.getElementById(id)
+  if (!el) throw new Error(`#${id} is missing in the page`)
+  return el as T
+}
+const input = (id: string) => $<HTMLInputElement>(id)
+const originals = new Map<string, string>()
 let uiLang = (localStorage.getItem('mupiverter-lang') || (navigator.language || 'en')).toLowerCase().startsWith('de') ? 'de' : 'en'
 
-function t(key, vars = {}) {
+function t(key: string, vars: Record<string, string | number> = {}): string {
   const dict = uiLang === 'de' ? DE : EN
   let text = dict[key] ?? EN[key] ?? originals.get(key) ?? key
   for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v))
@@ -99,33 +114,34 @@ function t(key, vars = {}) {
 
 function applyLanguage() {
   document.documentElement.lang = uiLang
-  for (const el of document.querySelectorAll('[data-i18n]')) {
-    const key = el.dataset.i18n
-    if (!originals.has(key)) originals.set(key, el.textContent)
-    el.textContent = uiLang === 'de' && DE[key] ? DE[key] : originals.get(key)
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    const key = el.dataset.i18n ?? ''
+    if (!originals.has(key)) originals.set(key, el.textContent ?? '')
+    el.textContent = (uiLang === 'de' && DE[key]) || originals.get(key) || ''
   }
-  for (const b of document.querySelectorAll('[data-ui-lang]')) b.classList.toggle('active', b.dataset.uiLang === uiLang)
-  if (!$('language').dataset.touched) $('language').value = uiLang === 'de' ? 'de' : 'en'
+  for (const b of document.querySelectorAll<HTMLElement>('[data-ui-lang]')) b.classList.toggle('active', b.dataset.uiLang === uiLang)
+  const language = $<HTMLSelectElement>('language')
+  if (!language.dataset.touched) language.value = uiLang === 'de' ? 'de' : 'en'
 }
 
-for (const b of document.querySelectorAll('[data-ui-lang]')) {
+for (const b of document.querySelectorAll<HTMLElement>('[data-ui-lang]')) {
   b.addEventListener('click', () => {
-    uiLang = b.dataset.uiLang
+    uiLang = b.dataset.uiLang === 'de' ? 'de' : 'en'
     localStorage.setItem('mupiverter-lang', uiLang)
     applyLanguage()
   })
 }
 $('language').addEventListener('change', () => ($('language').dataset.touched = '1'))
 
-function setupDrop(dropId, inputId, nameId) {
+function setupDrop(dropId: string, inputId: string, nameId: string) {
   const drop = $(dropId)
-  const input = $(inputId)
+  const fileInput = input(inputId)
   const show = () => {
-    const f = input.files[0]
-    $(nameId).textContent = f ? `${f.name} (${formatBytes(f.size)})` : t(document.getElementById(nameId).dataset.i18n)
+    const f = fileInput.files?.[0]
+    $(nameId).textContent = f ? `${f.name} (${formatBytes(f.size)})` : t($(nameId).dataset.i18n ?? '')
     drop.classList.toggle('has-file', !!f)
   }
-  input.addEventListener('change', show)
+  fileInput.addEventListener('change', show)
   drop.addEventListener('dragover', (e) => {
     e.preventDefault()
     drop.classList.add('over')
@@ -134,8 +150,8 @@ function setupDrop(dropId, inputId, nameId) {
   drop.addEventListener('drop', (e) => {
     e.preventDefault()
     drop.classList.remove('over')
-    if (e.dataTransfer.files.length) {
-      input.files = e.dataTransfer.files
+    if (e.dataTransfer?.files.length) {
+      fileInput.files = e.dataTransfer.files
       show()
     }
   })
@@ -143,7 +159,8 @@ function setupDrop(dropId, inputId, nameId) {
 setupDrop('classic-drop', 'classic-file', 'classic-name')
 setupDrop('base-drop', 'base-file', 'base-name')
 
-const target = () => document.querySelector('input[name=target]:checked').value
+const checkedValue = (name: string) => document.querySelector<HTMLInputElement>(`input[name=${name}]:checked`)?.value ?? ''
+const target = () => checkedValue('target')
 for (const r of document.querySelectorAll('input[name=target]')) {
   r.addEventListener('change', () => {
     $('fresh-options').hidden = target() !== 'fresh'
@@ -151,7 +168,7 @@ for (const r of document.querySelectorAll('input[name=target]')) {
   })
 }
 
-function formatBytes(n) {
+function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
   const units = ['KB', 'MB', 'GB', 'TB']
   let v = n
@@ -163,28 +180,25 @@ function formatBytes(n) {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`
 }
 
-let sqlPromise = null
-function loadSQL() {
-  if (!sqlPromise) {
-    // eslint-disable-next-line no-undef
-    sqlPromise = initSqlJs({ locateFile: (file) => new URL(`vendor/sql.js/${file}`, document.baseURI).href })
-  }
+let sqlPromise: Promise<SqlJsStatic> | null = null
+function loadSQL(): Promise<SqlJsStatic> {
+  sqlPromise ??= initSqlJs({ locateFile: () => sqlWasmUrl })
   return sqlPromise
 }
 
 function checkEnvironment() {
-  const ok = typeof WebAssembly === 'object' && typeof TransformStream === 'function' && !!globalThis.crypto?.subtle && typeof initSqlJs === 'function'
+  const ok = typeof WebAssembly === 'object' && typeof TransformStream === 'function' && typeof CompressionStream === 'function' && !!globalThis.crypto?.subtle
   if (!ok) {
     $('env-error').textContent = t('env_error')
     $('env-error').hidden = false
-    $('convert').disabled = true
+    $<HTMLButtonElement>('convert').disabled = true
   }
   return ok
 }
 
-let downloadURL = null
+let downloadURL: string | null = null
 
-function showError(message) {
+function showError(message: string) {
   $('env-error').textContent = message
   $('env-error').hidden = false
   $('env-error').scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -193,63 +207,64 @@ function showError(message) {
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault()
   $('env-error').hidden = true
-  const classicFile = $('classic-file').files[0]
+  const classicFile = input('classic-file').files?.[0]
   if (!classicFile) return showError(t('m_no_classic'))
   const merge = target() === 'merge'
-  const baseFile = merge ? $('base-file').files[0] : null
+  const baseFile = merge ? (input('base-file').files?.[0] ?? null) : null
   if (merge && !baseFile) return showError(t('m_no_base'))
   let adminPassword = ''
   if (merge) {
-    adminPassword = $('password-merge').value
+    adminPassword = input('password-merge').value
   } else {
-    adminPassword = $('password').value
+    adminPassword = input('password').value
     if (!adminPassword) return showError(t('m_password_needed'))
-    if (adminPassword !== $('password2').value) return showError(t('m_password_mismatch'))
+    if (adminPassword !== input('password2').value) return showError(t('m_password_mismatch'))
   }
   if (adminPassword) {
     const problem = checkAdminPassword(adminPassword)
     if (problem) return showError(problem)
   }
 
-  const options = {
-    language: $('language').value,
+  const options: ConvertOptions = {
+    language: $<HTMLSelectElement>('language').value,
     adminPassword,
-    includeMedia: $('include-media').checked,
-    resumeCategory: $('resume-category').checked,
-    resolveArd: $('resolve-ard').checked,
-    mode: document.querySelector('input[name=mode]:checked').value,
+    includeMedia: input('include-media').checked,
+    resumeCategory: input('resume-category').checked,
+    resolveArd: input('resolve-ard').checked,
+    mode: checkedValue('mode') === 'replace' ? 'replace' : 'append',
   }
 
   // Large results go straight to a file where the browser allows it (no copy of the whole backup in memory).
   const now = new Date()
-  let fileHandle = null
-  let output = null
+  let fileHandle: FileSystemFileHandle | null = null
+  let output: FileSystemWritableFileStream | null = null
   const big = classicFile.size + (baseFile?.size ?? 0) > 200 * 1024 * 1024
   if (big && typeof window.showSaveFilePicker === 'function') {
     try {
-      const p = (n) => String(n).padStart(2, '0')
+      const p = (n: number) => String(n).padStart(2, '0')
       fileHandle = await window.showSaveFilePicker({
         suggestedName: `mupibox-ng-backup-from-classic-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}.zip`,
         types: [{ description: 'ZIP', accept: { 'application/zip': ['.zip'] } }],
       })
       output = await fileHandle.createWritable()
     } catch (error) {
-      if (error?.name === 'AbortError') return
+      if (error instanceof DOMException && error.name === 'AbortError') return
       fileHandle = null
     }
   }
 
-  $('convert').disabled = true
+  const button = $<HTMLButtonElement>('convert')
+  const bar = $<HTMLProgressElement>('progress-bar')
+  button.disabled = true
   $('result').hidden = true
   $('progress').hidden = false
-  $('progress-bar').removeAttribute('value')
+  bar.removeAttribute('value')
   $('progress').scrollIntoView({ behavior: 'smooth', block: 'center' })
-  const phaseText = { 'read-classic': 'p_read_classic', 'read-ng': 'p_read_ng', 'hash-password': 'p_hash', ard: 'p_ard', plan: 'p_plan', database: 'p_database', archive: 'p_archive' }
+  const phaseText: Record<Phase, string> = { 'read-classic': 'p_read_classic', 'read-ng': 'p_read_ng', 'hash-password': 'p_hash', ard: 'p_ard', plan: 'p_plan', database: 'p_database', archive: 'p_archive' }
 
   try {
     const SQL = await loadSQL()
     const out = await convert({
-      zip,
       SQL,
       classicFile,
       baseFile,
@@ -257,10 +272,11 @@ $('form').addEventListener('submit', async (event) => {
       options,
       now,
       onProgress: (p) => {
-        let text = t(phaseText[p.phase] ?? p.phase)
+        let text = t(phaseText[p.phase])
         if (p.phase === 'archive' && p.total) {
-          $('progress-bar').value = p.done / p.total
-          text += ` ${formatBytes(p.done)} / ${formatBytes(p.total)}`
+          const done = p.done ?? 0
+          bar.value = done / p.total
+          text += ` ${formatBytes(done)} / ${formatBytes(p.total)}`
         }
         $('progress-text').textContent = text
       },
@@ -268,15 +284,15 @@ $('form').addEventListener('submit', async (event) => {
     showResult(out, !!fileHandle)
   } catch (error) {
     console.error(error)
-    if (output) await output.abort?.().catch(() => undefined)
+    if (output) await output.abort().catch(() => undefined)
     $('progress').hidden = true
-    showError(`${t('m_failed')} ${error.message}`)
+    showError(`${t('m_failed')} ${errorMessage(error)}`)
   } finally {
-    $('convert').disabled = false
+    button.disabled = false
   }
 })
 
-function showResult(out, savedToFile) {
+function showResult(out: ConvertResult, savedToFile: boolean) {
   $('progress').hidden = true
   const files = out.stats.mediaFiles ?? 0
   const skipped = out.report.filter((r) => r.level === 'skipped').length
@@ -288,21 +304,22 @@ function showResult(out, savedToFile) {
     skipped,
   })
   if (downloadURL) URL.revokeObjectURL(downloadURL)
-  if (savedToFile) {
-    $('download').hidden = true
+  const download = $<HTMLAnchorElement>('download')
+  if (savedToFile || !out.result) {
+    download.hidden = true
     $('saved-note').hidden = false
   } else {
     downloadURL = URL.createObjectURL(out.result)
-    $('download').href = downloadURL
-    $('download').download = out.fileName
-    $('download').hidden = false
+    download.href = downloadURL
+    download.download = out.fileName
+    download.hidden = false
     $('saved-note').hidden = true
   }
   $('restore-media-step').hidden = !out.manifest.includes_media
 
   const report = $('report')
   report.replaceChildren()
-  for (const level of ['skipped', 'warning', 'info']) {
+  for (const level of ['skipped', 'warning', 'info'] satisfies Level[]) {
     const items = out.report.filter((r) => r.level === level)
     if (!items.length) continue
     const details = document.createElement('details')

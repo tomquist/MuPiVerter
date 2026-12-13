@@ -99,7 +99,7 @@ func must(err error, what string) {
 }
 
 func main() {
-	schemaPath := flag.String("schema", "", "schema JSON from tools/dump-schema.js")
+	schemaPath := flag.String("schema", "", "schema JSON from tools/dump-schema.ts")
 	contentsOnly := flag.Bool("contents-only", false, "restore contents only (keep the box settings)")
 	flag.Parse()
 	if flag.NArg() != 1 || *schemaPath == "" {
@@ -653,4 +653,3 @@ func report() {
 	fmt.Println("OK restore accepted")
 	os.Exit(0)
 }
-

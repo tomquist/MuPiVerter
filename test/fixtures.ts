@@ -1,12 +1,13 @@
 // Synthetic MuPiBox Classic backups, laid out as the Classic web app writes them (admin.ts, GET /api/app/backup).
-import { zip } from './env.js'
+import type { JsonObject } from '../src/types.ts'
+import { zip } from './env.ts'
 
 export const LIBRARY_BEFORE = 'home/dietpi/.mupibox/Sonos-Kids-Controller-master/server/config/data.json'
 export const CONFIG = 'etc/mupibox/mupiboxconfig.json'
 export const NFC = 'home/dietpi/.mupibox/data/extensions/data/nfc/tag-assignments.json'
 export const MEDIA = 'home/dietpi/MuPiBox/media/'
 
-export const library = [
+export const library: JsonObject[] = [
   { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Folge 1', id: '4uLU6hMCjMI75M1A2tKUQC', cover: 'https://i.scdn.co/image/ab67616d0000b273aaaa' },
   { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Folge 2', id: '1A2GTWGtFfWp7KSQTwWOyo' },
   { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Alle Folgen', artistid: '3meJIgRw7YleJrmbpbJK6S' },
@@ -31,7 +32,14 @@ export const library = [
   { type: 'spotify', category: 'audiobook', artist: 'Benjamin Blümchen', title: 'Spotify-Folge', id: '7xyzABCDEFGHIJ12345678' },
 ]
 
-export const nfc = {
+export interface NfcFile {
+  format?: string
+  version?: number
+  flex?: string | null
+  tags: { uid: string; tech?: string; title?: string; media: JsonObject }[]
+}
+
+export const nfc: NfcFile = {
   format: 'mupibox-nfc-tags',
   version: 1,
   flex: '04AABBCC',
@@ -52,9 +60,9 @@ export const nfc = {
 
 export const config = { mupibox: { host: 'mupibox', startVolume: 40, maxVolume: 80 }, spotify: { clientId: 'x' } }
 
-export async function makeClassicZip({ lib = library, tags = nfc, media = true, prefix = '' } = {}) {
+export async function makeClassicZip({ lib = library, tags = nfc as NfcFile | null, media = true, prefix = '' } = {}): Promise<Blob> {
   const w = new zip.ZipWriter(new zip.BlobWriter('application/zip'))
-  const add = (name, data) => w.add(prefix + name, typeof data === 'string' ? new zip.TextReader(data) : new zip.Uint8ArrayReader(data))
+  const add = (name: string, data: string | Uint8Array) => w.add(prefix + name, typeof data === 'string' ? new zip.TextReader(data) : new zip.Uint8ArrayReader(data))
   await add(LIBRARY_BEFORE, JSON.stringify(lib))
   await add(CONFIG, JSON.stringify(config))
   if (tags) await add(NFC, JSON.stringify(tags))
@@ -75,13 +83,13 @@ export async function makeClassicZip({ lib = library, tags = nfc, media = true, 
 }
 
 /** Mock of the ARD Audiothek GraphQL API: knows show 10777871. */
-export async function ardFetch(url, init) {
-  const { query } = JSON.parse(init.body)
-  const data = {}
-  for (const m of query.matchAll(/(s\d+): programSet\(id: "(\d+)"\)/g)) {
-    data[m[1]] = m[2] === '10777871' ? { coreId: 'urn:ard:show:8e6d4d6fa453e7f7' } : null
+export async function ardFetch(_url: string, init?: RequestInit): Promise<Response> {
+  const { query } = JSON.parse(String(init?.body)) as { query: string }
+  const data: Record<string, { coreId: string } | null> = {}
+  for (const [, alias = '', id] of query.matchAll(/(s\d+): programSet\(id: "(\d+)"\)/g)) {
+    data[alias] = id === '10777871' ? { coreId: 'urn:ard:show:8e6d4d6fa453e7f7' } : null
   }
-  return { ok: true, status: 200, json: async () => ({ data }) }
+  return Response.json({ data })
 }
 
 /**
@@ -89,11 +97,11 @@ export async function ardFetch(url, init) {
  * fields and quirks): Spotify series with "sorting", duplicate entries, an artist entry without any name, playlists
  * and podcasts without a title, empty media folders stored as directory entries.
  */
-export function realShapedLibrary() {
-  const id = (n) => `${'R'.repeat(22 - String(n).length)}${n}`.slice(-22)
-  const lib = []
-  const add = (m) => lib.push({ index: String(lib.length), shuffle: false, aPartOfAll: false, sorting: 'AlphabeticalAscending', source: 'manual', ...m })
-  for (const [series, count] of [['Serie A', 12], ['Serie B', 5], ['Serie C', 1]]) {
+export function realShapedLibrary(): JsonObject[] {
+  const id = (n: number) => `${'R'.repeat(22 - String(n).length)}${n}`.slice(-22)
+  const lib: JsonObject[] = []
+  const add = (m: JsonObject) => lib.push({ index: String(lib.length), shuffle: false, aPartOfAll: false, sorting: 'AlphabeticalAscending', source: 'manual', ...m })
+  for (const [series, count] of [['Serie A', 12], ['Serie B', 5], ['Serie C', 1]] as const) {
     for (let i = 1; i <= count; i++) {
       const sid = id(lib.length + 1000)
       add({ type: 'spotify', category: 'audiobook', artist: series, title: `${series} – Folge ${i}`, id: sid, spotify_url: `https://open.spotify.com/intl-de/album/${sid}?si=abc`, cover: 'https://i.scdn.co/image/ab67616d00001e02000000', release_date: `2020-01-${String(i).padStart(2, '0')}` })
@@ -111,10 +119,10 @@ export function realShapedLibrary() {
   return lib
 }
 
-export async function makeRealShapedZip() {
+export async function makeRealShapedZip(): Promise<Blob> {
   const w = new zip.ZipWriter(new zip.BlobWriter('application/zip'))
   await w.add(CONFIG, new zip.TextReader(JSON.stringify({ mupibox: { host: 'MuPiBox', startVolume: 40, maxVolume: 80 }, spotify: { clientId: 'x', refreshToken: 'y' }, mqtt: {}, telegram: {} })))
   await w.add(LIBRARY_BEFORE, new zip.TextReader(JSON.stringify(realShapedLibrary())))
-  for (const dir of ['', 'audiobook/', 'cover/', 'music/', 'other/', 'youtube-dl/']) await w.add(`${MEDIA}${dir}`, null, { directory: true })
+  for (const dir of ['', 'audiobook/', 'cover/', 'music/', 'other/', 'youtube-dl/']) await w.add(`${MEDIA}${dir}`, undefined, { directory: true })
   return w.close()
 }

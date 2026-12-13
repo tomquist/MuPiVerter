@@ -3,8 +3,8 @@
 Converts a **MuPiBox Classic** backup into a **MuPiBox NG** backup that NG's own *Backup and restore* accepts.
 The conversion runs entirely in the browser: the backup never leaves your computer.
 
-**Use it:** open `index.html` from a web server (for example GitHub Pages, or `npm run serve` locally).
-Choose the Classic backup, choose the target and click *Convert*.
+**Use it:** <https://tomquist.github.io/MuPiVerter/>. Choose the Classic backup, choose the target and click
+*Convert*.
 
 ## What it does
 
@@ -52,25 +52,36 @@ The converter:
 
 ## Development
 
+TypeScript, built with [Vite](https://vite.dev). Node 22.18 or newer runs the tests and the command line version
+directly from the `.ts` sources (type stripping); Go is needed only for the restore harness.
+
 ```sh
-npm test                 # unit and end-to-end tests (Node 20+; with Go installed also the restore harness)
-npm run serve            # http://localhost:8080/
-node tools/cli.js classic-backup.zip ng-backup.zip --password Geheim123      # command line
-node tools/cli.js classic-backup.zip out.zip --base ng-backup.zip [--replace]  # merge
+npm install
+npm run dev              # dev server with reload
+npm test                 # unit and end-to-end tests (with Go installed also the restore harness)
+npm run build            # type check, then the static site in dist/
+npm run preview          # serves dist/
+npm run convert -- classic-backup.zip ng-backup.zip --password Geheim123      # command line
+npm run convert -- classic-backup.zip out.zip --base ng-backup.zip [--replace]  # merge
 ```
 
-There is no build step. `vendor/` holds unmodified copies of [sql.js](https://github.com/sql-js/sql.js) 1.17.0
-(MIT) and [zip.js](https://github.com/gildas-lormeau/zip.js) 2.8.16 (BSD-3-Clause).
+The libraries doing the heavy lifting are [sql.js](https://github.com/sql-js/sql.js) (SQLite as WebAssembly, MIT)
+and [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD-3-Clause).
 
 | Path | Purpose |
 | --- | --- |
-| `src/classic.js` | reads Classic backups (ZIP or data.json) |
-| `src/plan.js` | maps the Classic library and NFC cards onto NG's content model |
-| `src/ng-schema*.js` | NG's migrations (generated from the binary) |
-| `src/ngdb.js` | writes the NG database (fresh or merged) |
-| `src/ngzip.js` | archive naming rules, manifest, streaming ZIP writer |
-| `src/convert.js` | the whole conversion |
+| `index.html`, `src/app.ts`, `src/styles.css` | the web page |
+| `src/classic.ts` | reads Classic backups (ZIP or data.json) |
+| `src/plan.ts` | maps the Classic library and NFC cards onto NG's content model |
+| `src/ng-schema*.ts` | NG's migrations (generated from the binary) |
+| `src/ngdb.ts` | writes the NG database (fresh or merged) |
+| `src/ngzip.ts` | archive naming rules, manifest, streaming ZIP writer |
+| `src/convert.ts` | the whole conversion |
+| `tools/cli.ts` | command line version |
 | `tools/ngsim/` | NG restore replay for tests |
+
+Every push runs the tests and the build ([CI](.github/workflows/ci.yml)); a push to the default branch also
+publishes the site on GitHub Pages.
 
 Not an official MuPiBox project. MuPiBox and MuPiBox NG are by the MuPiBox team.
 

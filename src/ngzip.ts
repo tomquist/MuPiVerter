@@ -1,9 +1,19 @@
 // The NG backup archive: manifest.json, database/mupibox.db and the section files, with NG's naming rules.
+import { zip, type FileEntry } from './zip.ts'
 
 export const BACKUP_FORMAT = 2
 
 /** NG's backup sections (name, path prefix in the ZIP, flat = files only, no sub folders). */
-export const SECTIONS = [
+export interface Section {
+  name: string
+  prefix: string
+  /** files only, no sub folders */
+  flat: boolean
+  /** restored only with "restore media" */
+  media: boolean
+}
+
+export const SECTIONS: readonly Section[] = [
   { name: 'state', prefix: 'files/state/', flat: true, media: false },
   { name: 'sounds', prefix: 'files/sounds/', flat: true, media: false },
   { name: 'artwork', prefix: 'files/artwork/', flat: true, media: false },
@@ -14,8 +24,8 @@ export const MANIFEST_NAME = 'manifest.json'
 export const DATABASE_NAME = 'database/mupibox.db'
 
 /** Go's path.Clean, enough for archive names. */
-function clean(p) {
-  const out = []
+function clean(p: string): string {
+  const out: string[] = []
   for (const part of p.split('/')) {
     if (part === '' || part === '.') continue
     if (part === '..') {
@@ -29,26 +39,40 @@ function clean(p) {
 }
 
 /** The section an archive name belongs to ('database', 'manifest', a section name) or an error message, as NG's planRestore sees it. */
-export function classifyEntryName(name) {
+export type EntryClass =
+  | { kind: 'manifest' }
+  | { kind: 'database' }
+  | { kind: 'section'; section: string; media: boolean }
+  | { kind: 'error'; error: string }
+
+export function classifyEntryName(name: string): EntryClass {
   if (name === MANIFEST_NAME) return { kind: 'manifest' }
   if (name === DATABASE_NAME) return { kind: 'database' }
   if (!name || name.includes('\\') || clean(name) !== name || name.split('/').includes('..') || name.startsWith('/')) {
-    return { error: `backup contains an invalid path ${name}` }
+    return { kind: 'error', error: `backup contains an invalid path ${name}` }
   }
   for (const s of SECTIONS) {
     if (!name.startsWith(s.prefix)) continue
     const rel = name.slice(s.prefix.length)
-    if (!rel || (s.flat && rel.includes('/'))) return { error: `backup contains an unexpected file ${name}` }
+    if (!rel || (s.flat && rel.includes('/'))) return { kind: 'error', error: `backup contains an unexpected file ${name}` }
     return { kind: 'section', section: s.name, media: s.media }
   }
-  return { error: `backup contains an unexpected file ${name}` }
+  return { kind: 'error', error: `backup contains an unexpected file ${name}` }
 }
 
-export function rfc3339(date) {
+export function rfc3339(date: Date): string {
   return date.toISOString().replace(/\.\d+Z$/, 'Z')
 }
 
-export function makeManifest({ now, version, names }) {
+export interface Manifest {
+  format: number
+  created_at: string
+  version: string
+  includes_media: boolean
+  sections: string[]
+}
+
+export function makeManifest({ now, version, names }: { now: Date; version: string; names: Iterable<string> }): Manifest {
   const present = new Set(['database'])
   let includesMedia = false
   for (const name of names) {
@@ -68,27 +92,38 @@ export function makeManifest({ now, version, names }) {
   }
 }
 
-/**
- * Writes the archive.
- * @param zip      zip.js module
- * @param target   a zip.js Writer (e.g. BlobWriter) or a WritableStream
- * @param files    [{ name, data: Uint8Array | string } | { name, entry (zip.js entry), size }]
- */
-export async function writeArchive(zip, target, { manifest, files, onProgress = () => {}, now = new Date() }) {
-  const total = files.reduce((sum, f) => sum + (f.entry ? f.size ?? f.entry.uncompressedSize ?? 0 : f.data.length ?? 0), 0)
+/** A file of the archive: in memory, or copied from an entry of another ZIP. */
+export type ArchiveFile = { name: string; data: Uint8Array | string; entry?: undefined } | { name: string; entry: FileEntry; size: number }
+
+export interface ArchiveProgress {
+  done: number
+  total: number
+  name?: string
+}
+
+/** What the archive is written to: a zip.js writer (e.g. BlobWriter) or a stream (e.g. a file). */
+export type ArchiveTarget = zip.BlobWriter | zip.Uint8ArrayWriter | WritableStream<Uint8Array>
+
+/** Writes the archive, manifest first. Returns what the target's writer returns (a Blob for a BlobWriter). */
+export async function writeArchive<T extends ArchiveTarget>(
+  target: T,
+  { manifest, files, onProgress = () => {}, now = new Date() }: { manifest: Manifest; files: ArchiveFile[]; onProgress?: (p: ArchiveProgress) => void; now?: Date },
+): Promise<unknown> {
+  const sizeOf = (f: ArchiveFile) => (f.entry ? f.size : f.data.length)
+  const total = files.reduce((sum, f) => sum + sizeOf(f), 0)
   // ZIP64 once the archive may pass 4 GiB (NG reads it with Go's archive/zip, which understands ZIP64)
   const zip64 = total > 0xf0000000
   const writer = new zip.ZipWriter(target, { zip64, useWebWorkers: false, keepOrder: true })
   let done = 0
-  const report = (name) => onProgress({ done, total, name })
+  const report = (name: string) => onProgress({ done, total, name })
   try {
     await writer.add(MANIFEST_NAME, new zip.TextReader(JSON.stringify(manifest)), { level: 6, lastModDate: now })
     for (const f of files) {
       const media = f.name.startsWith('media/') || f.name.startsWith('files/artwork/') || f.name.startsWith('files/offline-podcasts/')
       const options = { level: media ? 0 : 6, lastModDate: f.entry?.lastModDate ?? now, zip64 }
       if (f.entry) {
-        const size = f.size ?? f.entry.uncompressedSize ?? 0
-        const counter = new TransformStream({
+        const size = f.size
+        const counter = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, controller) {
             done += chunk.length
             report(f.name)
@@ -100,7 +135,7 @@ export async function writeArchive(zip, target, { manifest, files, onProgress = 
       } else {
         const reader = typeof f.data === 'string' ? new zip.TextReader(f.data) : new zip.Uint8ArrayReader(f.data)
         await writer.add(f.name, reader, options)
-        done += typeof f.data === 'string' ? f.data.length : f.data.length
+        done += f.data.length
         report(f.name)
       }
     }

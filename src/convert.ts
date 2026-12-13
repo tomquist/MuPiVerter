@@ -1,26 +1,74 @@
 // Converts a MuPiBox Classic backup into a MuPiBox NG backup. Runs in the browser and in Node (tests, CLI).
-import { resolveArdShows } from './ard.js'
-import { readClassicBackup } from './classic.js'
-import { NG_SCHEMA_VERSION, NG_VERSION } from './ng-schema.js'
-import { openBaseDatabase, readBoxLanguages, writeDatabase } from './ngdb.js'
-import { classifyEntryName, DATABASE_NAME, makeManifest, MANIFEST_NAME, writeArchive } from './ngzip.js'
-import { buildPlan, LANGUAGES, normalizeMedium } from './plan.js'
-import { checkAdminPassword, hashAdminPassword } from './util.js'
+import type { Database, SqlJsStatic } from 'sql.js'
+import { resolveArdShows, type FetchFn } from './ard.ts'
+import { readClassicBackup } from './classic.ts'
+import { NG_SCHEMA_VERSION, NG_VERSION } from './ng-schema.ts'
+import { openBaseDatabase, readBoxLanguages, writeDatabase } from './ngdb.ts'
+import { classifyEntryName, DATABASE_NAME, makeManifest, MANIFEST_NAME, writeArchive, type ArchiveFile, type ArchiveProgress, type Manifest } from './ngzip.ts'
+import { buildPlan, isLanguage, normalizeMedium, type Language } from './plan.ts'
+import { isObject, type JsonObject, type Note } from './types.ts'
+import { checkAdminPassword, errorMessage, hashAdminPassword } from './util.ts'
+import { zip, type Entry, type FileEntry } from './zip.ts'
 
-export { LANGUAGES }
+export { LANGUAGES, type Language } from './plan.ts'
+
+export interface ConvertOptions {
+  /** language of a fresh NG box (a merge keeps the language of the NG backup) */
+  language?: string
+  /** required for a fresh backup, optional for a merge */
+  adminPassword?: string
+  includeMedia?: boolean
+  resumeCategory?: boolean
+  resolveArd?: boolean
+  mode?: 'append' | 'replace'
+}
+
+export type Phase = 'read-classic' | 'read-ng' | 'hash-password' | 'ard' | 'plan' | 'database' | 'archive'
+export type Progress = { phase: Phase } & Partial<ArchiveProgress>
+
+export interface ConvertArgs {
+  SQL: SqlJsStatic
+  /** the Classic backup (ZIP or data.json) */
+  classicFile: Blob
+  /** an NG backup to merge into */
+  baseFile?: Blob | null
+  /** where the result goes; by default it is returned as a Blob */
+  target?: WritableStream<Uint8Array> | null
+  options?: ConvertOptions
+  onProgress?: (progress: Progress) => void
+  fetchFn?: FetchFn
+  now?: Date
+}
+
+export interface ConvertResult {
+  /** the NG backup, unless it was written to `target` */
+  result: Blob | null
+  report: Note[]
+  stats: Record<string, number>
+  manifest: Manifest
+  fileName: string
+}
+
+interface NgBackup {
+  db: Database | null
+  version: number
+  manifest: JsonObject
+  files: ArchiveFile[]
+  close: () => Promise<unknown>
+}
 
 /** Reads an NG backup to merge into: its database, manifest and other files. */
-async function readBase(zip, SQL, file) {
+async function readBase(SQL: SqlJsStatic, file: Blob): Promise<NgBackup> {
   const reader = new zip.ZipReader(new zip.BlobReader(file))
-  let entries
+  let entries: Entry[]
   try {
     entries = await reader.getEntries()
   } catch (error) {
-    throw new Error(`The NG backup cannot be read: ${error.message}`)
+    throw new Error(`The NG backup cannot be read: ${errorMessage(error)}`)
   }
-  let manifest = null
-  let dbEntry = null
-  const files = []
+  let manifest: unknown = null
+  let dbEntry: FileEntry | null = null
+  const files: ArchiveFile[] = []
   for (const entry of entries) {
     if (entry.directory) continue
     const name = entry.filename
@@ -37,45 +85,48 @@ async function readBase(zip, SQL, file) {
     }
   }
   if (!dbEntry) throw new Error('This is not a MuPiBox NG backup (database/mupibox.db is missing).')
-  if (manifest && Number(manifest.format) > 2) throw new Error(`The NG backup has format ${manifest.format}, newer than this converter knows (2).`)
+  if (!isObject(manifest)) manifest = {}
+  const m = manifest as JsonObject
+  if (Number(m.format) > 2) throw new Error(`The NG backup has format ${m.format}, newer than this converter knows (2).`)
   const bytes = await dbEntry.getData(new zip.Uint8ArrayWriter())
   const base = openBaseDatabase(SQL, bytes)
-  return { ...base, manifest: manifest ?? {}, files, close: () => reader.close().catch(() => undefined) }
+  return { ...base, manifest: m, files, close: () => reader.close().catch(() => undefined) }
 }
 
-function stamp(date) {
-  const p = (n) => String(n).padStart(2, '0')
+function stamp(date: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`
 }
 
-/**
- * @param args.zip          zip.js module
- * @param args.SQL          initialized sql.js module
- * @param args.classicFile  Blob/File of the Classic backup (ZIP or data.json)
- * @param args.baseFile     optional Blob/File of an NG backup to merge into
- * @param args.target       zip.js Writer or WritableStream for the result (default: BlobWriter)
- * @param args.options      { language, adminPassword, includeMedia, resumeCategory, resolveArd, mode: 'append'|'replace' }
- * @returns { result, report: [{level,text}], stats, manifest, fileName }
- */
-export async function convert({ zip, SQL, classicFile, baseFile = null, target = null, options = {}, onProgress = () => {}, fetchFn = globalThis.fetch, now = new Date() }) {
-  const step = (phase, extra = {}) => onProgress({ phase, ...extra })
+/** Converts a MuPiBox Classic backup into a MuPiBox NG backup. */
+export async function convert({
+  SQL,
+  classicFile,
+  baseFile = null,
+  target = null,
+  options = {},
+  onProgress = () => {},
+  fetchFn = globalThis.fetch,
+  now = new Date(),
+}: ConvertArgs): Promise<ConvertResult> {
+  const step = (phase: Phase, extra: Partial<ArchiveProgress> = {}) => onProgress({ phase, ...extra })
   step('read-classic')
-  const classic = await readClassicBackup(zip, classicFile)
-  let base = null
+  const classic = await readClassicBackup(classicFile)
+  let base: NgBackup | null = null
   try {
     if (baseFile) {
       step('read-ng')
-      base = await readBase(zip, SQL, baseFile)
+      base = await readBase(SQL, baseFile)
     }
 
-    let language = LANGUAGES.includes(options.language) ? options.language : 'de'
-    if (base) {
+    let language: Language = isLanguage(options.language) ? options.language : 'de'
+    if (base?.db) {
       const box = readBoxLanguages(base.db)
       const l = box && (box.admin_language || box.language)
-      if (LANGUAGES.includes(l)) language = l
+      if (isLanguage(l)) language = l
     }
 
-    const preNotes = []
+    const preNotes: Note[] = []
     let adminHash = ''
     if (options.adminPassword) {
       const problem = checkAdminPassword(options.adminPassword)
@@ -86,13 +137,15 @@ export async function convert({ zip, SQL, classicFile, baseFile = null, target =
       throw new Error('Choose an admin password for the NG box: a full NG backup carries it, and NG asks for it after the restore.')
     }
 
-    let ardShows = null
+    let ardShows: Map<string, string> | null = null
     let ardFailed = false
     if (options.resolveArd) {
-      const ids = []
-      const media = [...classic.library, ...(Array.isArray(classic.nfc?.tags) ? classic.nfc.tags.map((t) => t?.media) : [])]
+      const ids: string[] = []
+      const nfcTags = classic.nfc?.tags
+      const tagList: unknown[] = Array.isArray(nfcTags) ? nfcTags : isObject(nfcTags) ? Object.values(nfcTags) : []
+      const media = [...classic.library, ...tagList.map((t) => (isObject(t) ? t.media : null))]
       for (const m of media) {
-        if (!m || typeof m !== 'object') continue
+        if (!isObject(m)) continue
         const it = normalizeMedium(m)
         if (it.kind === 'ard') ids.push(it.showId)
       }
@@ -101,7 +154,7 @@ export async function convert({ zip, SQL, classicFile, baseFile = null, target =
         try {
           ardShows = await resolveArdShows(ids, fetchFn)
         } catch (error) {
-          preNotes.push({ level: 'warning', text: `${error.message}; ARD shows were not taken over.` })
+          preNotes.push({ level: 'warning', text: `${errorMessage(error)}; ARD shows were not taken over.` })
           ardShows = null
           ardFailed = true
         }
@@ -120,17 +173,17 @@ export async function convert({ zip, SQL, classicFile, baseFile = null, target =
 
     step('database')
     // writeDatabase owns (and closes) the database from here on
-    const baseDb = base ? { db: base.db, version: base.version } : null
+    const baseDb = base?.db ? { db: base.db, version: base.version } : null
     if (base) base.db = null
     const db = writeDatabase(SQL, plan, { base: baseDb, mode: options.mode === 'replace' ? 'replace' : 'append', adminHash, now })
     for (const n of db.notes) plan.report.add(n.level, n.text)
 
     // ---- files ---------------------------------------------------------------------------------------------------
-    const files = [{ name: DATABASE_NAME, data: db.bytes }]
+    const files: ArchiveFile[] = [{ name: DATABASE_NAME, data: db.bytes }]
     const names = new Set([MANIFEST_NAME, DATABASE_NAME])
-    const add = (f) => {
+    const add = (f: ArchiveFile) => {
       const c = classifyEntryName(f.name)
-      if (c.error) {
+      if (c.kind === 'error') {
         plan.report.skip(`${f.name}: ${c.error}.`)
         return
       }
@@ -150,8 +203,10 @@ export async function convert({ zip, SQL, classicFile, baseFile = null, target =
     const manifest = makeManifest({ now, version, names: files.map((f) => f.name) })
 
     step('archive', { done: 0, total: 0 })
-    const output = target ?? new zip.BlobWriter('application/zip')
-    const result = await writeArchive(zip, output, { manifest, files, now, onProgress: (p) => step('archive', p) })
+    const archive = { manifest, files, now, onProgress: (p: ArchiveProgress) => step('archive', p) }
+    let result: Blob | null = null
+    if (target) await writeArchive(target, archive)
+    else result = (await writeArchive(new zip.BlobWriter('application/zip'), archive)) as Blob
 
     plan.report.stats.categories = plan.categories.length
     plan.report.stats.rows = db.rowsWritten

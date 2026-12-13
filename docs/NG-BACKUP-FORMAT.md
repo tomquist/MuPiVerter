@@ -70,7 +70,7 @@ After the tables:
 
 ## Schema
 
-Schema version 28 (NG 1.1.0). `src/ng-schema-data.js` holds every migration statement in the order
+Schema version 28 (NG 1.1.0). `src/ng-schema-data.ts` holds every migration statement in the order
 `Store.migrate` runs them, generated from the binary. Timestamps are written as Go's RFC 3339 with nanoseconds.
 
 ## Settings

@@ -6,11 +6,24 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/*.test.js",
-    "serve": "node tools/serve.js",
-    "convert": "node tools/cli.js"
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p .",
+    "test": "node --test \"test/*.test.ts\"",
+    "convert": "node tools/cli.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "2.8.16",
+    "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/sql.js": "1.16.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
   }
 }

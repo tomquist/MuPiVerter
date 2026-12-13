@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-let built = null
+let built: { bin: string; schema: string; dir: string } | null = null
 
 export function ngsimAvailable() {
   if (process.env.MUPIVERTER_SKIP_NGSIM) return false
@@ -20,13 +20,14 @@ function build() {
   const bin = path.join(dir, 'ngsim')
   execFileSync('go', ['build', '-o', bin, '.'], { cwd: path.join(root, 'tools/ngsim'), stdio: 'pipe', env: { ...process.env, GOTOOLCHAIN: 'local' } })
   const schema = path.join(dir, 'schema.json')
-  fs.writeFileSync(schema, execFileSync('node', [path.join(root, 'tools/dump-schema.js')]))
+  fs.writeFileSync(schema, execFileSync(process.execPath, [path.join(root, 'tools/dump-schema.ts')]))
   built = { bin, schema, dir }
   return built
 }
 
-/** @returns {{ ok: boolean, output: string }} */
-export async function ngsim(blob, { contentsOnly = false } = {}) {
+/** Restores `blob` the way NG does; `ok` is false when NG would refuse it. */
+export async function ngsim(blob: Blob | null, { contentsOnly = false } = {}): Promise<{ ok: boolean; output: string }> {
+  if (!blob) throw new Error('no backup to restore')
   const { bin, schema, dir } = build()
   const file = path.join(dir, `backup-${Date.now()}-${Math.random().toString(16).slice(2)}.zip`)
   fs.writeFileSync(file, Buffer.from(await blob.arrayBuffer()))
