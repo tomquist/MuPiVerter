@@ -36,6 +36,11 @@
           <input type="file" id="classic-file" accept=".zip,.json,application/zip,application/json" required>
           <span class="drop-text" id="classic-name" data-i18n="choose_file">Choose a file or drop it here</span>
         </label>
+        <p class="hint" data-i18n="resume_hint">Optional, for the play positions: the resume list of the box (resume.json in /home/dietpi/.mupibox/data/library/). Backups of boxes with several users already hold it.</p>
+        <label class="drop small" id="resume-drop">
+          <input type="file" id="resume-file" accept=".json,application/json">
+          <span class="drop-text" id="resume-name" data-i18n="choose_resume_file">Choose resume.json (optional)</span>
+        </label>
       </section>
 
       <section class="card">
@@ -97,6 +102,7 @@
         <h2><span class="step">3</span> <span data-i18n="options_title">Options</span></h2>
         <label class="check"><input type="checkbox" id="include-media" checked> <span data-i18n="opt_media">Take over the audio files of a full backup (copied into the NG music folder on restore)</span></label>
         <label class="check"><input type="checkbox" id="resume-category" checked> <span data-i18n="opt_resume">Add a "Continue listening" category, like the resume tab of Classic</span></label>
+        <label class="check"><input type="checkbox" id="play-positions" checked> <span data-i18n="opt_positions">Take over where local albums stopped (resume list); NG goes on there</span></label>
         <label class="check"><input type="checkbox" id="resolve-ard" checked> <span data-i18n="opt_ard">Look up ARD Sounds shows online (sends only the show numbers to api.ardaudiothek.de; NG needs their new ids)</span></label>
       </section>
 
@@ -134,7 +140,7 @@
         <li data-i18n="about_1">Categories (audio plays, music, other) with one media entry per Classic tile; tiles mixing several sources become NG mixed collections.</li>
         <li data-i18n="about_2">Local folders, Spotify albums/artists/playlists/shows, web radio (with own covers), podcasts, ARD Sounds shows, Audible books and TIDAL.</li>
         <li data-i18n="about_3">RFID cards of the Classic NFC reader, where NG can play their target (album, folder, playlist, radio station, podcast, Audible book).</li>
-        <li data-i18n="about_4">Not converted: box/hardware settings, Spotify search queries and audiobooks, Jellyfin, NAS, playback progress and passwords of Classic. The report lists every item that was left out.</li>
+        <li data-i18n="about_4">Not converted: box/hardware settings, Spotify search queries and audiobooks, Jellyfin, NAS, Spotify and podcast play positions and passwords of Classic. The report lists every item that was left out.</li>
       </ul>
       <p class="hint"><span data-i18n="about_source">Open source:</span> <a href="https://github.com/tomquist/MuPiVerter">github.com/tomquist/MuPiVerter</a> · <span data-i18n="about_unofficial">Not an official MuPiBox project.</span></p>
     </section>

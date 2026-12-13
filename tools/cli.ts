@@ -33,8 +33,11 @@ Merge into a backup of an NG box:
       --replace            replace NG's categories and media instead of adding to them
 
 Content:
+  -r, --resume-list <resume.json>
+                           Classic's resume list, for where local albums stopped (a backup that holds it needs none)
       --no-media           leave out the audio files of a full Classic backup
       --no-resume          no "Continue listening" category
+      --no-positions       do not take over where local albums stopped
       --no-ard             do not look up ARD Sounds shows at ARD Audiothek (no network access)
 
 Other:
@@ -60,6 +63,8 @@ function parse(argv: string[]) {
       language: { type: 'string', short: 'l' },
       base: { type: 'string', short: 'b' },
       replace: { type: 'boolean' },
+      'resume-list': { type: 'string', short: 'r' },
+      'no-positions': { type: 'boolean' },
       'no-media': { type: 'boolean' },
       'no-resume': { type: 'boolean' },
       'no-ard': { type: 'boolean' },
@@ -151,6 +156,7 @@ const SUMMARY: [string, string][] = [
   ['audibleBooks', 'Audible books'],
   ['rfidCards', 'RFID cards'],
   ['mediaFiles', 'media files'],
+  ['playPositions', 'play positions'],
 ]
 
 function printReport(report: Note[], stats: Record<string, number>, quiet: boolean) {
@@ -193,15 +199,19 @@ export async function main(argv: string[]): Promise<number> {
     if (!(LANGUAGES as readonly string[]).includes(language)) throw new UsageError(`unknown language ${language} (${LANGUAGES.join(', ')})`)
     if (values.replace && !values.base) throw new UsageError('--replace needs --base')
     if (values.base && !fs.existsSync(values.base)) throw new UsageError(`${values.base}: no such file`)
+    const resumeList = values['resume-list']
+    if (resumeList && !fs.existsSync(resumeList)) throw new UsageError(`${resumeList}: no such file`)
+    if (resumeList && values['no-positions']) throw new UsageError('--resume-list and --no-positions exclude each other')
     let password = values.password ?? process.env.MUPIVERTER_PASSWORD ?? ''
     if (!password && !values.base) password = await askPassword()
 
     const SQL = await initSqlJs()
     const classicFile = await openAsBlob(input)
     const baseFile = values.base ? await openAsBlob(values.base) : null
+    const resumeFile = resumeList ? await openAsBlob(resumeList) : null
     const now = new Date()
     outputPath = values.output ?? outputFileName(now)
-    if (path.resolve(outputPath) === path.resolve(input) || (values.base && path.resolve(outputPath) === path.resolve(values.base))) {
+    if (path.resolve(outputPath) === path.resolve(input) || (values.base && path.resolve(outputPath) === path.resolve(values.base)) || (resumeList && path.resolve(outputPath) === path.resolve(resumeList))) {
       throw new UsageError('the output file must not be one of the inputs')
     }
     if (fs.existsSync(outputPath) && !values.force) throw new UsageError(`${outputPath} exists (use --force to overwrite it)`)
@@ -213,6 +223,7 @@ export async function main(argv: string[]): Promise<number> {
       SQL,
       classicFile,
       baseFile,
+      resumeFile,
       target,
       now,
       options: {
@@ -221,6 +232,7 @@ export async function main(argv: string[]): Promise<number> {
         includeMedia: !values['no-media'],
         resumeCategory: !values['no-resume'],
         resolveArd: !values['no-ard'],
+        playPositions: !values['no-positions'],
         mode: values.replace ? 'replace' : 'append',
       },
       onProgress: (p) => progress.update(p),

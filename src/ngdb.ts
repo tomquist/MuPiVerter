@@ -28,6 +28,7 @@ export interface WrittenDatabase {
   schema: number
   rowsWritten: number
   cardsWritten: number
+  positionsWritten: number
   languages: string[]
 }
 
@@ -236,6 +237,24 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
       insertCard.free()
     }
 
+    // ---- play positions ------------------------------------------------------------------------------------------
+    // (a merge keeps the positions the NG box has: they are newer than those of Classic)
+    let positionsWritten = 0
+    const insertProgress = db.prepare(
+      'INSERT OR IGNORE INTO playback_progress(provider,account_id,media_id,position_ms,duration_ms,context_id,item_index,completed,updated_at,title,subtitle,context_title) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)',
+    )
+    try {
+      for (const p of plan.progress) {
+        insertProgress.run([p.provider, p.account_id, p.media_id, p.position_ms, p.duration_ms, p.context_id, p.item_index, p.updated_at, p.title, p.subtitle, p.context_title])
+        positionsWritten += db.getRowsModified()
+      }
+    } finally {
+      insertProgress.free()
+    }
+    if (positionsWritten < plan.progress.length) {
+      notes.push({ level: 'info', text: `${plan.progress.length - positionsWritten} play position(s) of Classic were left out: the NG backup has its own for those tracks.` })
+    }
+
     db.run('COMMIT')
 
     const check = scalar(db, 'PRAGMA integrity_check')
@@ -245,7 +264,7 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
 
     const schema = schemaVersion(db)
     const bytes = db.export()
-    return { bytes, notes, schema, rowsWritten, cardsWritten, languages }
+    return { bytes, notes, schema, rowsWritten, cardsWritten, positionsWritten, languages }
   } catch (error) {
     try {
       db.run('ROLLBACK')

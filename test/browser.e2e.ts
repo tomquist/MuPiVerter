@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from 'playwright'
 
 import { ARD_ENDPOINT } from '../src/ard.ts'
-import { ardFetch, makeClassicZip, makeRealShapedZip } from './fixtures.ts'
+import { ardFetch, makeClassicZip, makeRealShapedZip, resumeList, resumeMedia } from './fixtures.ts'
 import { ngsim, ngsimAvailable } from './ngsim.ts'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -125,6 +125,21 @@ for (const name of browsers) {
       assert.ok(!report.includes('ARD shows were not taken over'), 'ARD lookup went through')
       await checkWithNgsim(saved)
       await checkWithNgsim(saved, { contentsOnly: true })
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    it('takes the play positions of a resume.json over', async () => {
+      const page = await open()
+      await page.setInputFiles('#classic-file', await file('mupibox-backup.zip', await makeClassicZip({ extraMedia: resumeMedia() })))
+      await page.setInputFiles('#resume-file', { name: 'resume.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(resumeList)) })
+      await page.fill('#password', PASSWORD)
+      await page.fill('#password2', PASSWORD)
+      await page.uncheck('#resolve-ard')
+      const { file: saved } = await convertAndDownload(page, `${name}-positions.zip`)
+      const report = (await page.textContent('#report')) ?? ''
+      assert.ok(report.includes('2 play position(s) of local folders were taken over'), report)
+      await checkWithNgsim(saved)
       assert.deepEqual(errors, [])
       await page.close()
     })

@@ -7,12 +7,19 @@ const LIBRARY_ENTRIES = [
   'home/dietpi/.mupibox/Sonos-Kids-Controller-master/server/config/data.json',
   'home/dietpi/.mupibox/data/library/data.json',
 ]
+// the resume list ("Weiterhören"): in a backup of a box with users in the folder of the user in place (USERS_DIR), in
+// one without since the box puts it in (before: not at all; a hand-made ZIP may hold it)
+const RESUME_ENTRIES = [
+  'home/dietpi/.mupibox/data/library/resume.json',
+  'home/dietpi/.mupibox/Sonos-Kids-Controller-master/server/config/resume.json',
+]
 const CONFIG_ENTRY = 'etc/mupibox/mupiboxconfig.json'
 const MEDIA_DIR = 'home/dietpi/MuPiBox/media/'
 const COVER_DIR = 'home/dietpi/MuPiBox/media/cover/'
 const NFC_ENTRY = 'home/dietpi/.mupibox/data/extensions/data/nfc/tag-assignments.json'
 const EXT_SETTINGS_DIR = 'home/dietpi/.mupibox/data/extensions/settings/'
 const USERS_DIR = 'home/dietpi/.mupibox/data/users/'
+const USERS_LIST = `${USERS_DIR}users.json`
 const PHOTOS_DIR = 'home/dietpi/.mupibox/data/photos/'
 const BACKGROUND = 'home/dietpi/MuPiBox/themes/custom-bg.jpg'
 const MARKERS = [...LIBRARY_ENTRIES, CONFIG_ENTRY, NFC_ENTRY, MEDIA_DIR]
@@ -31,6 +38,8 @@ export interface ClassicBackup {
   /** the media of data.json */
   library: JsonObject[]
   libraryEntry: string
+  /** resume.json, when the backup holds it */
+  resume: JsonObject[] | null
   config: JsonObject | null
   nfc: JsonObject | null
   media: MediaFile[]
@@ -95,7 +104,7 @@ export async function readClassicBackup(file: Blob): Promise<ClassicBackup> {
     }
     if (!looksLikeLibrary(library)) throw new Error('This JSON file is not a MuPiBox library (data.json holds a list of media).')
     notes.push({ level: 'info', text: 'Only a data.json was given: no covers, NFC tags or local media are taken over.' })
-    return { library, libraryEntry: 'data.json', config: null, nfc: null, media: [], covers: new Map(), background: null, users: [], extensions: [], photos: 0, notes, prefix: '', close: async () => undefined }
+    return { library, libraryEntry: 'data.json', resume: null, config: null, nfc: null, media: [], covers: new Map(), background: null, users: [], extensions: [], photos: 0, notes, prefix: '', close: async () => undefined }
   }
 
   const reader = new zip.ZipReader(new zip.BlobReader(file))
@@ -163,8 +172,26 @@ export async function readClassicBackup(file: Blob): Promise<ClassicBackup> {
     library = []
   }
   const media: MediaFile[] = []
+  let resume: JsonObject[] | null = null
+  // the user in place (users.json "current"): his things other than the library lie in his folder
+  let currentUser = ''
+  const usersList = byName.get(USERS_LIST)
+  if (usersList) {
+    const list = await readJSON(usersList, 'The list of users (users.json)', notes)
+    if (isObject(list) && typeof list.current === 'string' && /^[a-z0-9]{2,12}$/.test(list.current)) currentUser = list.current
+  }
+  const resumeNames = currentUser ? [`${USERS_DIR}${currentUser}/library/resume.json`, ...RESUME_ENTRIES] : RESUME_ENTRIES
+  for (const name of resumeNames) {
+    const entry = byName.get(name)
+    if (!entry) continue
+    const list = await readJSON(entry, 'The resume list (resume.json)', notes)
+    if (looksLikeLibrary(list)) resume = list
+    else if (list !== null) notes.push({ level: 'warning', text: 'resume.json is not a list of media and was ignored.' })
+    break
+  }
   const result = {
     library: library as JsonObject[],
+    resume,
     config: await readObject(byName.get(CONFIG_ENTRY), 'mupiboxconfig.json', notes),
     nfc: await readObject(byName.get(NFC_ENTRY), 'The NFC tag assignments', notes),
   }
@@ -185,7 +212,7 @@ export async function readClassicBackup(file: Blob): Promise<ClassicBackup> {
       else otherMedia.add(top)
     } else if (name.startsWith(USERS_DIR)) {
       const id = name.slice(USERS_DIR.length).split('/')[0] ?? ''
-      if (id && id !== 'users.json') users.add(id)
+      if (id && id !== 'users.json' && id !== currentUser) users.add(id)
     } else if (name.startsWith(EXT_SETTINGS_DIR)) {
       extensions.push(name.slice(EXT_SETTINGS_DIR.length).replace(/\.json$/, ''))
     } else if (name.startsWith(PHOTOS_DIR)) {

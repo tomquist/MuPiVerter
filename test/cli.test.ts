@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import { zip } from './env.ts'
-import { makeClassicZip } from './fixtures.ts'
+import { makeClassicZip, resumeList, resumeMedia } from './fixtures.ts'
 import { ngsim, ngsimAvailable } from './ngsim.ts'
 
 const CLI = path.resolve(import.meta.dirname, '..', process.env.MUPIVERTER_CLI ?? 'tools/cli.ts')
@@ -58,6 +58,17 @@ describe('mupiverter command', () => {
       const restored = await ngsim(backup)
       assert.ok(restored.ok, restored.output)
     }
+  })
+
+  it('takes the play positions of a resume list over', async () => {
+    fs.writeFileSync(path.join(dir, 'with-files.zip'), Buffer.from(await (await makeClassicZip({ extraMedia: resumeMedia() })).arrayBuffer()))
+    fs.writeFileSync(path.join(dir, 'resume.json'), JSON.stringify(resumeList))
+    const r = run(['with-files.zip', '-o', 'positions.zip', '-p', 'Geheim123', '--no-ard', '--resume-list', 'resume.json'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /Converted: .*, 2 play positions/)
+    const bad = run(['with-files.zip', '-o', 'x.zip', '-p', 'Geheim123', '-r', 'resume.json', '--no-positions'])
+    assert.equal(bad.code, 2)
+    assert.match(bad.stderr, /exclude each other/)
   })
 
   it('merges into an NG backup and reports as JSON', async () => {

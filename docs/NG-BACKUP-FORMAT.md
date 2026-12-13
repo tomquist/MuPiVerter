@@ -111,6 +111,24 @@ horizontal, coverflow. The admin UI creates rows with `sort_mode='manual'`, `dis
 - **Radio station** id: UUIDv4. Own artwork is stored in the artwork section as
   `hex(sha256("radio:<station id>")[:16]) + ext` and named in `artwork_cache_path`.
 - **Local folder** id (RFID): hex of the first 16 bytes of SHA-256 of the folder path relative to the music root.
+- **Local track** id: the same of the file path relative to the music root (`audiobook/A/B/02.mp3`).
+
+## Playback progress
+
+`playback_progress(provider, account_id, media_id, position_ms, duration_ms, context_id, item_index, completed,
+updated_at, title, subtitle, context_title)`, primary key `(provider, account_id, media_id)`; NG 1.1.0 adds a
+`cover` column (default `''`) when it starts. A local track: provider `local`, account_id `''`, media_id the track
+id, context_id the folder id, item_index the track's place in NG's order of the folder (0-based).
+
+- NG's resume row (`resume-list`) lists the rows with `completed=0` and `position_ms>0`, newest `updated_at` first.
+  Its items play `{provider:'local', type:'resume', resume:{media_id, context_id, item_index, position_ms}}`.
+- NG finds the track by media_id and corrects item_index (it orders a folder by track number tags where there are
+  some, else by name with numbers in order). A row whose track is not in the library is not listed.
+- The subtitle NG shows is the track's title from the library and the percent of `position_ms/duration_ms`.
+- A folder played on its own (`POST /api/command {action:'folder'}`) starts from the beginning.
+- Spotify rows carry the Spotify account in account_id; NG refuses a position saved for another account.
+- Verified against the running NG 1.1.0 (CI): a converted resume list shows in the resume row and goes on in the
+  right track at the right point.
 
 ## RFID cards
 

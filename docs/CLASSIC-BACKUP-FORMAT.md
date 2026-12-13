@@ -11,7 +11,8 @@ box without the leading `/`:
 | `home/dietpi/MuPiBox/media/<audiobook\|music\|other>/<artist>/<album>/…` | local audio files (full backup only) |
 | `home/dietpi/.mupibox/data/extensions/data/nfc/tag-assignments.json` | NFC reader cards |
 | `home/dietpi/.mupibox/data/extensions/settings/*.json` | extension settings |
-| `home/dietpi/.mupibox/data/users/…` | further user profiles (5.1+) |
+| `home/dietpi/.mupibox/data/users/…` | the user profiles (5.1+, with users switched on): `users.json` names the user in place (`current`); that user's own files other than the library, `resume.json` among them, lie in `users/<current>/library/` |
+| `home/dietpi/.mupibox/data/library/resume.json` | the resume list, on a box without users; only with the MuPiBox branch [`resume-in-backup`](https://github.com/tomquist/MuPiBox/tree/resume-in-backup) (Classic leaves it out otherwise) |
 | `home/dietpi/MuPiBox/themes/custom-bg.jpg`, `…/sysmedia/images/bootscreen-custom/*`, `…/data/photos/…` | theme, boot images, photos |
 
 Older backups may also contain directory entries (for example an empty `media/youtube-dl/`) and names without the
@@ -35,6 +36,20 @@ the overrides `*_override`.
 | `nas` | `nasPath` |
 
 Since 5.x, local folders are read live from `media/` and are not listed in data.json.
+
+## resume.json
+
+The resume list ("Weiterhören"), a JSON array of media like data.json, each with `isResume: true`, `lastPlayedAt`
+(ms) and where it stopped (`src/frontend-box/src/app/resume-builder.ts`):
+
+| type | position |
+| --- | --- |
+| `library` | `resumelocalcurrentTracknr` (1-based; 0 = unknown) and `resumelocalprogressTime`, the percent of that track. The tracks are the folder's own files matching `\.(mp3\|flac\|wav\|wma\|ogg\|opus\|m4a)$`, sorted with numbers in order (`localeCompare(…, {numeric: true, sensitivity: 'base'})`) |
+| `spotify` | `resumespotifytrack_number` (track number on the album), `resumespotifyprogress_ms`, `resumespotifyduration_ms` |
+| `rss` | `resumerssprogressTime` (percent; no episode) |
+| `nas`, `tidal`, `audible`, `jellyfin` | `resumelocalcurrentTracknr`, `resumelocalprogressTime` |
+
+Old versions kept these entries in data.json with `category: 'resume'` (the real category in `resumelocalalbum`).
 
 ## tag-assignments.json
 

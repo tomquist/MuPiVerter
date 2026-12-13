@@ -16,6 +16,7 @@ npm install -g https://github.com/tomquist/MuPiVerter/releases/latest/download/m
 mupiverter mupibox-backup.zip           # asks for the NG admin password, writes mupibox-ng-backup-from-classic-<date>.zip
 mupiverter mupibox-backup.zip -o ng.zip --password Geheim123 --language en
 mupiverter mupibox-backup.zip -o ng.zip --base ng-config-backup.zip   # merge into a backup of your NG box
+mupiverter mupibox-backup.zip -o ng.zip --resume-list resume.json      # with where local albums stopped
 mupiverter --help                       # all options
 ```
 
@@ -40,12 +41,30 @@ scripts.
 | NFC reader cards (`tag-assignments.json`) | RFID cards for album, folder, playlist, radio station, podcast, ARD show and Audible book |
 | Audio files of a full backup | `media/…` in the NG backup, copied to `/srv/mupibox/music` on restore |
 | Resume tab | Optional "Continue listening" category with NG's resume list |
+| Where local albums stopped (resume list, `resume.json`) | NG's playback progress: its resume row goes on in the same track at the same point |
 | Start volume and maximum volume | NG's startup and maximum volume (new NG backup only) |
 
 The report lists everything that is left out. That covers Spotify search queries and Spotify audiobooks,
 Jellyfin (its ids belong to the server login), NAS, Audible series, and RFID cards whose target NG cards cannot
 play (Spotify artists and shows, TIDAL). It also covers the other box, hardware, parental-control and service
-settings, and playback progress, because NG has its own settings model.
+settings, because NG has its own settings model, and Spotify and podcast play positions (NG keeps Spotify
+positions per Spotify account, which the Classic backup does not name; Classic keeps no episode for a podcast).
+
+### Play positions
+
+Classic keeps where each album stopped in its resume list, `/home/dietpi/.mupibox/data/library/resume.json`.
+A Classic box with several users has it in its backup already. A box with one user leaves it out (the branch
+[`resume-in-backup`](https://github.com/tomquist/MuPiBox/tree/resume-in-backup) of MuPiBox puts it in). Without
+it in the backup, copy the file off the box (for example `scp dietpi@mupibox:/home/dietpi/.mupibox/data/library/resume.json .`)
+and give it to MuPiVerter as well: on the web page under the Classic backup, on the command line with
+`--resume-list`.
+
+MuPiVerter takes over the positions of local folders. Classic stores the track number and how far into the track
+it got as a percent; the track is found by Classic's order of the folder's files, and the percent becomes a time
+from the track's length (MP3, FLAC, WAV, M4A/M4B, Ogg Vorbis and Opus are read; for other files NG starts at the
+beginning of the track). That needs the audio files in the backup (a full backup). NG then shows the albums in its
+resume row ("Continue listening" option), and playing one there goes on where Classic stopped. A folder played
+on its own starts from the beginning in NG.
 
 ### Two targets
 

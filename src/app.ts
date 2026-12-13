@@ -21,6 +21,8 @@ const DE: Dictionary = {
   classic_title: 'Classic-Backup',
   classic_hint: 'In der Classic-Web-App: Einstellungen › Backup. Ein Vollbackup enthält auch deine lokalen Audiodateien, ein Konfigurationsbackup nur die Bibliothek. Eine einzelne data.json geht auch.',
   choose_file: 'Datei auswählen oder hierher ziehen',
+  resume_hint: 'Optional, für die Wiedergabepositionen: die Weiterhören-Liste der Box (resume.json in /home/dietpi/.mupibox/data/library/). Backups von Boxen mit mehreren Benutzern enthalten sie schon.',
+  choose_resume_file: 'resume.json auswählen (optional)',
   target_title: 'Ziel',
   target_fresh: 'Neues NG-Backup',
   target_fresh_hint: 'Für eine neue Box oder eine Box ohne Inhalte. Die Box-Einstellungen sind NG-Standard; Sprache und Admin-Passwort wählst du hier.',
@@ -37,6 +39,7 @@ const DE: Dictionary = {
   options_title: 'Optionen',
   opt_media: 'Audiodateien eines Vollbackups übernehmen (werden beim Wiederherstellen in den NG-Musikordner kopiert)',
   opt_resume: 'Kategorie „Weiterhören“ anlegen, wie der Fortsetzen-Reiter in Classic',
+  opt_positions: 'Übernehmen, wo lokale Alben angehalten wurden (Weiterhören-Liste); NG macht dort weiter',
   opt_ard: 'ARD-Sounds-Sendungen online nachschlagen (sendet nur die Sendungsnummern an api.ardaudiothek.de; NG braucht deren neue IDs)',
   convert: 'Umwandeln',
   progress_title: 'Wird umgewandelt …',
@@ -54,7 +57,7 @@ const DE: Dictionary = {
   about_1: 'Kategorien (Hörspiele, Musik, Sonstiges) mit einem Medieneintrag pro Classic-Kachel; Kacheln mit mehreren Quellen werden zu gemischten NG-Sammlungen.',
   about_2: 'Lokale Ordner, Spotify-Alben/-Künstler/-Playlists/-Shows, Webradio (mit eigenen Covern), Podcasts, ARD-Sounds-Sendungen, Audible-Hörbücher und TIDAL.',
   about_3: 'RFID-Karten des Classic-NFC-Lesers, soweit NG ihr Ziel abspielen kann (Album, Ordner, Playlist, Radiosender, Podcast, Audible-Hörbuch).',
-  about_4: 'Nicht umgewandelt: Box-/Hardware-Einstellungen, Spotify-Suchanfragen und -Hörbücher, Jellyfin, NAS, Wiedergabefortschritt und Passwörter aus Classic. Das Protokoll nennt jeden ausgelassenen Eintrag.',
+  about_4: 'Nicht umgewandelt: Box-/Hardware-Einstellungen, Spotify-Suchanfragen und -Hörbücher, Jellyfin, NAS, Spotify- und Podcast-Positionen und Passwörter aus Classic. Das Protokoll nennt jeden ausgelassenen Eintrag.',
   about_source: 'Quelloffen:',
   about_unofficial: 'Kein offizielles MuPiBox-Projekt.',
   // messages
@@ -158,6 +161,7 @@ function setupDrop(dropId: string, inputId: string, nameId: string) {
 }
 setupDrop('classic-drop', 'classic-file', 'classic-name')
 setupDrop('base-drop', 'base-file', 'base-name')
+setupDrop('resume-drop', 'resume-file', 'resume-name')
 
 const checkedValue = (name: string) => document.querySelector<HTMLInputElement>(`input[name=${name}]:checked`)?.value ?? ''
 const target = () => checkedValue('target')
@@ -231,6 +235,7 @@ $('form').addEventListener('submit', async (event) => {
     includeMedia: input('include-media').checked,
     resumeCategory: input('resume-category').checked,
     resolveArd: input('resolve-ard').checked,
+    playPositions: input('play-positions').checked,
     mode: checkedValue('mode') === 'replace' ? 'replace' : 'append',
   }
 
@@ -268,6 +273,7 @@ $('form').addEventListener('submit', async (event) => {
       SQL,
       classicFile,
       baseFile,
+      resumeFile: input('resume-file').files?.[0] ?? null,
       target: output,
       options,
       now,

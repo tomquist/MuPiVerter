@@ -59,6 +59,7 @@ h3 { margin: 18px 0 8px; font-size: 1.05rem; }
 }
 .drop:hover, .drop.over { border-color: var(--accent); }
 .drop.has-file { border-style: solid; border-color: var(--ok); }
+.drop.small { padding: 0.8rem; }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .drop-text { font-weight: 600; word-break: break-all; }
 .choice { margin: 8px 0; }

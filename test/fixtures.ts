@@ -60,7 +60,16 @@ export const nfc: NfcFile = {
 
 export const config = { mupibox: { host: 'mupibox', startVolume: 40, maxVolume: 80 }, spotify: { clientId: 'x' } }
 
-export async function makeClassicZip({ lib = library, tags = nfc as NfcFile | null, media = true, prefix = '' } = {}): Promise<Blob> {
+export async function makeClassicZip({
+  lib = library,
+  tags = nfc as NfcFile | null,
+  media = true,
+  prefix = '',
+  resume = null as JsonObject[] | null,
+  resumeEntry = LIBRARY_RESUME,
+  extraMedia = [] as [string, Uint8Array][],
+  users = '[]',
+} = {}): Promise<Blob> {
   const w = new zip.ZipWriter(new zip.BlobWriter('application/zip'))
   const add = (name: string, data: string | Uint8Array) => w.add(prefix + name, typeof data === 'string' ? new zip.TextReader(data) : new zip.Uint8ArrayReader(data))
   await add(LIBRARY_BEFORE, JSON.stringify(lib))
@@ -76,8 +85,10 @@ export async function makeClassicZip({ lib = library, tags = nfc as NfcFile | nu
     await add(`${MEDIA}music/Einzelalbum/.DS_Store`, new Uint8Array(8))
     await add(`${MEDIA}music/lose.mp3`, new Uint8Array(16))
     await add(`${MEDIA}NAS/x.mp3`, new Uint8Array(16))
+    for (const [name, data] of extraMedia) await add(`${MEDIA}${name}`, data)
   }
-  await add('home/dietpi/.mupibox/data/users/users.json', '[]')
+  if (resume) await add(resumeEntry, JSON.stringify(resume))
+  await add('home/dietpi/.mupibox/data/users/users.json', users)
   await add('home/dietpi/.mupibox/data/users/anna/config.json', '{}')
   return w.close()
 }
@@ -126,3 +137,46 @@ export async function makeRealShapedZip(): Promise<Blob> {
   for (const dir of ['', 'audiobook/', 'cover/', 'music/', 'other/', 'youtube-dl/']) await w.add(`${MEDIA}${dir}`, undefined, { directory: true })
   return w.close()
 }
+
+export const LIBRARY_RESUME = 'home/dietpi/.mupibox/data/library/resume.json'
+
+/** An MP3 of `seconds` at a constant 128 kbit/s (silent frames), with an ID3v2 tag when `track` is given. */
+export function mp3(seconds: number, track?: string): Uint8Array {
+  const frames = Math.round((seconds * 44100) / 1152)
+  const frame = new Uint8Array(417)
+  frame.set([0xff, 0xfb, 0x90, 0x64])
+  let tag = new Uint8Array(0)
+  if (track) {
+    const text = new TextEncoder().encode(`\x03${track}`)
+    const body = new Uint8Array(10 + text.length)
+    body.set(new TextEncoder().encode('TRCK'))
+    new DataView(body.buffer).setUint32(4, text.length)
+    body.set(text, 10)
+    tag = new Uint8Array(10 + body.length)
+    tag.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, (body.length >> 7) & 127, body.length & 127])
+    tag.set(body, 10)
+  }
+  const out = new Uint8Array(tag.length + frames * frame.length)
+  out.set(tag)
+  for (let i = 0; i < frames; i++) out.set(frame, tag.length + i * frame.length)
+  return out
+}
+
+/** A resume list as Classic writes it (resume-builder.ts): what each medium played last. */
+export const resumeList: JsonObject[] = [
+  { type: 'library', category: 'audiobook', artist: 'Hörbuch', title: 'Buch', resumelocalalbum: 'audiobook', resumelocalcurrentTracknr: 2, resumelocalprogressTime: 50, isResume: true, lastPlayedAt: Date.parse('2026-12-01T18:00:00Z') },
+  // the same folder played before: the later one counts
+  { type: 'library', category: 'audiobook', artist: 'Hörbuch', title: 'Buch', resumelocalcurrentTracknr: 1, resumelocalprogressTime: 10, isResume: true, lastPlayedAt: Date.parse('2026-11-01T18:00:00Z') },
+  { type: 'library', category: 'music', libraryPath: 'music/Rolf Zuckowski/Weihnachten', resumelocalcurrentTracknr: 0, resumelocalprogressTime: 0, isResume: true, lastPlayedAt: Date.parse('2026-12-02T08:00:00Z') },
+  { type: 'library', category: 'audiobook', artist: 'Hörbuch', title: 'Fehlt', resumelocalcurrentTracknr: 1, resumelocalprogressTime: 20, isResume: true },
+  { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Folge 1', id: '4uLU6hMCjMI75M1A2tKUQC', resumespotifytrack_number: 3, resumespotifyprogress_ms: 61000, isResume: true },
+  { type: 'rss', category: 'other', artist: 'Podcasts', title: 'Kakadu', id: 'http://example.org/kakadu.xml', resumerssprogressTime: 40, isResume: true },
+]
+
+/** The files of the folder the resume list goes on in: 02.mp3 is the second by Classic's order (01, 02, 10). */
+export const RESUME_FOLDER = 'audiobook/Hörbuch/Buch'
+export const resumeMedia = (): [string, Uint8Array][] => [
+  [`${RESUME_FOLDER}/10.mp3`, mp3(4)],
+  [`${RESUME_FOLDER}/02.mp3`, mp3(10)],
+  [`${RESUME_FOLDER}/01.mp3`, mp3(6)],
+]

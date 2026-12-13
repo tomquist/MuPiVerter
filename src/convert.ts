@@ -5,7 +5,8 @@ import { readClassicBackup } from './classic.ts'
 import { NG_SCHEMA_VERSION, NG_VERSION } from './ng-schema.ts'
 import { openBaseDatabase, readBoxLanguages, writeDatabase } from './ngdb.ts'
 import { classifyEntryName, DATABASE_NAME, makeManifest, MANIFEST_NAME, writeArchive, type ArchiveFile, type ArchiveProgress, type Manifest } from './ngzip.ts'
-import { buildPlan, isLanguage, normalizeMedium, type Language } from './plan.ts'
+import { buildPlan, isLanguage, normalizeMedium, RESUME_ROW_LABEL, type Language } from './plan.ts'
+import { isResumeEntry, planProgress, readResumeList } from './resume.ts'
 import { isObject, type JsonObject, type Note } from './types.ts'
 import { checkAdminPassword, errorMessage, hashAdminPassword } from './util.ts'
 import { zip, type Entry, type FileEntry } from './zip.ts'
@@ -20,6 +21,8 @@ export interface ConvertOptions {
   includeMedia?: boolean
   resumeCategory?: boolean
   resolveArd?: boolean
+  /** take the play positions of the resume list over (default true) */
+  playPositions?: boolean
   mode?: 'append' | 'replace'
 }
 
@@ -32,6 +35,8 @@ export interface ConvertArgs {
   classicFile: Blob
   /** an NG backup to merge into */
   baseFile?: Blob | null
+  /** Classic's resume list (resume.json), for the play positions; a backup that holds one needs none */
+  resumeFile?: Blob | null
   /** where the result goes; by default it is returned as a Blob */
   target?: WritableStream<Uint8Array> | null
   options?: ConvertOptions
@@ -108,6 +113,7 @@ export async function convert({
   SQL,
   classicFile,
   baseFile = null,
+  resumeFile = null,
   target = null,
   options = {},
   onProgress = () => {},
@@ -119,6 +125,7 @@ export async function convert({
   const classic = await readClassicBackup(classicFile)
   let base: NgBackup | null = null
   try {
+    const resumeList = resumeFile ? await readResumeList(resumeFile) : classic.resume
     if (baseFile) {
       step('read-ng')
       base = await readBase(SQL, baseFile)
@@ -176,6 +183,20 @@ export async function convert({
       keepsSettings: !!base,
     })
     for (const n of preNotes) plan.report.add(n.level, n.text)
+    // the resume list, and the resume entries old Classic versions kept in data.json
+    const resumeEntries = [...(resumeList ?? []), ...classic.library.filter(isResumeEntry)]
+    if (options.playPositions !== false) {
+      if (resumeEntries.length) {
+        plan.progress = await planProgress(resumeEntries, plan.report, {
+          media: classic.media,
+          resumeRow: options.resumeCategory ? RESUME_ROW_LABEL[language] : null,
+          now,
+        })
+      }
+      if (resumeList === null && classic.media.length) {
+        plan.report.info('The Classic backup holds no resume list (resume.json), so where local albums stopped is not taken over. Give the resume.json of the box as well to take it over.')
+      }
+    }
 
     step('database')
     // writeDatabase owns (and closes) the database from here on
@@ -217,6 +238,7 @@ export async function convert({
     plan.report.stats.categories = plan.categories.length
     plan.report.stats.rows = db.rowsWritten
     plan.report.stats.rfidCards = db.cardsWritten
+    if (plan.progress.length) plan.report.stats.playPositions = db.positionsWritten
     if (db.cardsWritten && !base) {
       plan.report.info(`NG reads the ${db.cardsWritten} RFID card(s) once its card reader is connected under Settings → Hardware → RFID.`)
     }

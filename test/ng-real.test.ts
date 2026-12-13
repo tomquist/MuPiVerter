@@ -12,7 +12,7 @@ import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
 import { scalar, schemaVersion } from '../src/ng-schema.ts'
 import { NG_SCHEMA_VERSION } from '../src/ng-schema-data.ts'
 import { SQL, zip } from './env.ts'
-import { ardFetch, library, makeClassicZip, makeRealShapedZip, nfc } from './fixtures.ts'
+import { ardFetch, library, makeClassicZip, makeRealShapedZip, mp3, nfc, RESUME_FOLDER, resumeList } from './fixtures.ts'
 import { CardReader, NG_DIR, NgServer } from './ng-real.ts'
 
 const PASSWORD = 'Geheim123'
@@ -297,6 +297,49 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     } finally {
       await host.close()
     }
+  })
+
+  it('goes on where Classic stopped (resume list)', async () => {
+    const ng = await server('resume')
+    await ng.setPassword('Vorher123')
+    // the track number tags sort the folder differently from the file names (01, 10, 02): NG finds the track by its id
+    const extraMedia: [string, Uint8Array][] = [
+      [`${RESUME_FOLDER}/01.mp3`, mp3(6, '1')],
+      [`${RESUME_FOLDER}/02.mp3`, mp3(10, '3')],
+      [`${RESUME_FOLDER}/10.mp3`, mp3(4, '2')],
+    ]
+    const out = await convert({
+      SQL,
+      classicFile: await makeClassicZip({ resume: resumeList, extraMedia }),
+      options: { language: 'de', adminPassword: PASSWORD, includeMedia: true, resumeCategory: true, resolveArd: false },
+      now: NOW,
+    })
+    assert.ok(out.result)
+    keep('resume-report.json', out.report)
+    assert.equal(out.stats.playPositions, 2)
+    const restored = await ng.restore(out.result)
+    assert.equal(restored.status, 200, restored.text)
+    await ng.login(PASSWORD)
+
+    const home = (await ng.get('/api/home')).body
+    keep('resume-home.json', home)
+    const row = home.categories.flatMap((c: any) => c.rows).find((r: any) => r.labels?.de === 'Fortsetzen')
+    assert.ok(row, 'the "Fortsetzen" row')
+    // newest first: Weihnachten (2 Dec), then Buch (1 Dec)
+    assert.deepEqual(row.items.map((i: any) => [i.kind, i.title]), [['resume', 'Weihnachten'], ['resume', 'Buch']])
+    const buch = row.items[1]
+    assert.match(buch.subtitle, /50%/)
+
+    const r = await ng.request('POST', '/api/content/play', buch.playback_target)
+    assert.equal(r.status, 200, r.text)
+    assert.equal(r.body.started, true, r.text)
+    const status = (await ng.get('/api/status')).body
+    keep('resume-status.json', status)
+    assert.equal(status.folder, 'Buch')
+    // 02.mp3 is third in NG's order (by its tag), and goes on half way through its 10 seconds
+    assert.equal(status.index, 2, JSON.stringify(status.queue))
+    assert.equal(status.queue[2].metadata.track_number, 3)
+    assert.ok(status.position >= 4.9 && status.position < 9, `position ${status.position}`)
   })
 
   it('restores the contents only', async () => {

@@ -3,6 +3,7 @@
 import { LIBRARY_CATEGORIES, type ClassicBackup, type MediaFile } from './classic.ts'
 import { isObject, type JsonObject, type Level } from './types.ts'
 import { byteLength, cleanPath, extname, shortHash, truncateBytes, uuidv4 } from './util.ts'
+import type { ProgressRow } from './resume.ts'
 import type { FileEntry } from './zip.ts'
 
 export const LANGUAGES = ['de', 'en', 'fr', 'es', 'it', 'nl', 'sv'] as const
@@ -17,7 +18,7 @@ export const CATEGORY_LABELS: Record<string, Labels> = {
   other: { de: 'Sonstiges', en: 'Other', fr: 'Autres', es: 'Otros', it: 'Altro', nl: 'Overig', sv: 'Övrigt' },
   resume: { de: 'Weiterhören', en: 'Continue listening', fr: 'Reprendre', es: 'Seguir escuchando', it: 'Continua ad ascoltare', nl: 'Verder luisteren', sv: 'Fortsätt lyssna' },
 }
-const RESUME_ROW_LABEL: Labels = { de: 'Fortsetzen', en: 'Continue', fr: 'Reprendre', es: 'Continuar', it: 'Continua', nl: 'Verdergaan', sv: 'Fortsätt' }
+export const RESUME_ROW_LABEL: Labels = { de: 'Fortsetzen', en: 'Continue', fr: 'Reprendre', es: 'Continuar', it: 'Continua', nl: 'Verdergaan', sv: 'Fortsätt' }
 
 // Classic's MediaSorting of a tile -> NG's sort mode of a media entry
 const SORT_MODES: Record<string, string> = {
@@ -261,6 +262,8 @@ export interface Plan {
   rfid: RfidCard[]
   artwork: ArtworkFile[]
   media: MediaFile[]
+  /** play positions (see resume.ts) */
+  progress: ProgressRow[]
   report: Report
 }
 
@@ -735,7 +738,7 @@ export async function buildPlan(classic: ClassicBackup, options: PlanOptions): P
   if (classic.background) report.info('The own Classic theme background is not taken over; NG has its own themes.')
 
   const ordered = ['audiobook', 'music', 'other', 'resume'].map((k) => categories.get(k)).filter((c): c is Category => !!c)
-  return { language, audio, categories: ordered, rfid, artwork, media, report }
+  return { language, audio, categories: ordered, rfid, artwork, media, progress: [], report }
 }
 
 /** Classic's startVolume/maxVolume ("40", "80": percent, like NG's) as NG audio settings; null if unusable. */
