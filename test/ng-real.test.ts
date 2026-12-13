@@ -56,6 +56,21 @@ async function mediaHost(host: string) {
   return { url: `http://${host}:${port}`, requests, close: () => new Promise((resolve) => server.close(resolve)) }
 }
 
+const PINNED = JSON.parse(fs.readFileSync(new URL('./ng-release.json', import.meta.url), 'utf8')) as { version: string }
+
+/** Where NG's default box settings differ from the template (the languages aside), as "path: template → NG" lines. */
+function settingsDrift(template: unknown, actual: unknown, at = ''): string[] {
+  if (['language', 'admin_language', 'tts.language'].includes(at)) return []
+  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (isObj(template) && isObj(actual)) {
+    const keys = [...new Set([...Object.keys(template), ...Object.keys(actual)])].sort()
+    return keys.flatMap((k) => settingsDrift(template[k], actual[k], at ? `${at}.${k}` : k))
+  }
+  const a = JSON.stringify(template)
+  const b = JSON.stringify(actual)
+  return a === b ? [] : [`${at}: ${a ?? '(missing)'} → ${b ?? '(missing)'}`]
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Keeps what NG answered, for the CI artifact and for reading in the log. */
@@ -216,7 +231,7 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
         const connected = await ng.request('POST', '/api/admin/rfid/reader', { reader_type: 'hid-keyboard-wedge', device_path: CARD_READER })
         assert.equal(connected.status, 200, connected.text)
         // what each card does: plays (status shows it) or is handed to its provider, which is not set up here
-        const cards: Record<string, { plays?: string; provider?: string }> = {
+        const cards: Record<string, { plays?: string; provider?: string; orPlays?: boolean }> = {
           '04A1B2C3': { provider: 'spotify-album' },
           '04A1B2C4': { plays: 'Folge 1' },
           '04A1B2C5': { plays: 'WDR 2' },
@@ -224,7 +239,8 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
           '04A1B2C7': { plays: 'Feed feed' },
           '04A1B2C9': { provider: 'audible-book' },
           '04A1B2CA': { provider: 'spotify-album' },
-          '04A1B2CC': { provider: 'ard-sounds-show' },
+          // ARD Sounds needs no account: with internet NG plays the show, without it the provider fails
+          '04A1B2CC': { provider: 'ard-sounds-show', orPlays: true },
         }
         const bindings = (await ng.get('/api/admin/rfid/bindings')).body.bindings as { tag_uid: string }[]
         assert.deepEqual(bindings.map((b) => b.tag_uid).sort(), Object.keys(cards).sort())
@@ -243,7 +259,7 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
           }
           scans[uid] = outcome
           if (expected.plays) assert.equal(outcome, `plays ${expected.plays}`, `card ${uid}\n${ng.logSince(offset)}`)
-          else assert.match(outcome, new RegExp(`^handed to ${expected.provider}:`), `card ${uid}\n${ng.logSince(offset)}`)
+          else assert.match(outcome, new RegExp(`^(handed to ${expected.provider}:${expected.orPlays ? '|plays .' : ''})`), `card ${uid}\n${ng.logSince(offset)}`)
           await sleep(1600) // NG ignores scans within its debounce time
         }
         keep('card-scans.json', scans)
@@ -273,13 +289,15 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     await ng.setPassword('Vorher123')
     const own = await ng.downloadBackup()
     if (OUT) fs.writeFileSync(path.join(OUT, 'ng-own-backup.zip'), Buffer.from(await own.arrayBuffer()))
-    // the settings template of fresh conversions is what this NG writes on a fresh box
+    // the settings template of fresh conversions is what the pinned NG release writes on a fresh box; other releases
+    // (NG's test channel) only report how their defaults differ
     const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
-    assert.deepEqual(
-      { ...fresh, language: '', admin_language: '', tts: { ...fresh.tts, language: '' } },
-      { ...NG_DEFAULT_BOX_SETTINGS, language: '', admin_language: '', tts: { ...NG_DEFAULT_BOX_SETTINGS.tts, language: '' } },
-      'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts',
-    )
+    const drift = settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh)
+    const { version } = (await ng.get('/api/health')).body as { version: string }
+    keep('settings-drift.json', { version, pinned: PINNED.version, drift })
+    if (version === PINNED.version) {
+      assert.deepEqual(drift, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
+    }
     const out = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), baseFile: own, options: { mode: 'append', resolveArd: false }, now: NOW })
     assert.ok(out.result)
     keep('merge-report.json', out.report)
