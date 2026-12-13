@@ -31,6 +31,44 @@ jobs:
         with:
           path: dist
 
+  # Restores converted backups into the real MuPiBox NG server: the official release binary (arm64 only),
+  # pinned by version and checksum, run with NG's simulated audio backend.
+  ng-real:
+    name: restore into MuPiBox NG ${{ matrix.ng.version }}
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        ng:
+          - version: 1.1.0
+            sha256: c2d395efb013ab0de6e3320334d36466e773d9c2457b89392054a71370fa5ad2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download MuPiBox NG ${{ matrix.ng.version }}
+        env:
+          VERSION: ${{ matrix.ng.version }}
+          SHA256: ${{ matrix.ng.sha256 }}
+        run: |
+          curl -fsSL --retry 3 -o ng.tgz "https://releases.mupibox.de/releases/$VERSION/mupibox-ng-$VERSION-linux-arm64.tar.gz"
+          echo "$SHA256  ng.tgz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/ng"
+          tar xzf ng.tgz -C "$RUNNER_TEMP/ng" --strip-components=1
+          "$RUNNER_TEMP/ng/bin/mupibox" -version
+      - run: node --test test/ng-real.test.ts
+        env:
+          NG_DIR: ${{ runner.temp }}/ng
+          NG_OUT: ${{ runner.temp }}/ng-out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ng-real-${{ matrix.ng.version }}
+          path: ${{ runner.temp }}/ng-out
+          if-no-files-found: ignore
+
   # Publishes the default branch on GitHub Pages (Settings › Pages › Source: GitHub Actions).
   deploy:
     needs: build
