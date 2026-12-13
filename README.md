@@ -1,10 +1,26 @@
 # MuPiVerter
 
-Converts a **MuPiBox Classic** backup into a **MuPiBox NG** backup that NG's own *Backup and restore* accepts.
-The conversion runs entirely in the browser: the backup never leaves your computer.
+Converts a **[MuPiBox](https://mupibox.de) Classic** backup into a **MuPiBox NG** backup that NG's own
+*Backup and restore* accepts. The conversion runs entirely in the browser: the backup never leaves your computer.
+There is also a command line version.
 
 **Use it:** <https://tomquist.github.io/MuPiVerter/>. Choose the Classic backup, choose the target and click
 *Convert*.
+
+### On the command line
+
+Needs [Node.js](https://nodejs.org) 22 or newer. The command uses the same code as the web page:
+
+```sh
+npm install -g github:tomquist/MuPiVerter        # installs the `mupiverter` command
+mupiverter mupibox-backup.zip                    # asks for the NG admin password, writes mupibox-ng-backup-from-classic-<date>.zip
+mupiverter mupibox-backup.zip -o ng.zip --password Geheim123 --language en
+mupiverter mupibox-backup.zip -o ng.zip --base ng-config-backup.zip   # merge into a backup of your NG box
+mupiverter --help                                # all options
+```
+
+To run it once without installing: `npx github:tomquist/MuPiVerter mupibox-backup.zip`. The password can also
+come from the environment variable `MUPIVERTER_PASSWORD`; `--json` prints the report for scripts.
 
 ## What it does
 
@@ -91,8 +107,8 @@ npm run dev              # dev server with reload
 npm test                 # unit and end-to-end tests (with Go installed also the restore harness)
 npm run build            # type check, then the static site in dist/
 npm run preview          # serves dist/
-npm run convert -- classic-backup.zip ng-backup.zip --password Geheim123      # command line
-npm run convert -- classic-backup.zip out.zip --base ng-backup.zip [--replace]  # merge
+npm run convert -- classic-backup.zip -o ng-backup.zip   # the command line version, from the sources
+npm run build:cli        # builds the installable command into dist-cli/
 ```
 
 The libraries doing the heavy lifting are [sql.js](https://github.com/sql-js/sql.js) (SQLite as WebAssembly, MIT)
@@ -107,7 +123,7 @@ and [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD-3-Clause).
 | `src/ngdb.ts` | writes the NG database (fresh or merged) |
 | `src/ngzip.ts` | archive naming rules, manifest, streaming ZIP writer |
 | `src/convert.ts` | the whole conversion |
-| `tools/cli.ts` | command line version |
+| `tools/cli.ts`, `vite.cli.config.ts` | the `mupiverter` command |
 | `tools/ngsim/` | NG restore replay for tests |
 | `tools/ng-default-settings.ts` | regenerates `src/ng-default-settings.ts` from a fresh NG backup |
 | `tools/ng-drift.ts` | drift report and `ng-drift` issues (CI) |
@@ -116,7 +132,7 @@ and [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD-3-Clause).
 Every push runs the tests and the build ([CI](.github/workflows/ci.yml)); a push to the default branch also
 publishes the site on GitHub Pages.
 
-Not an official MuPiBox project. MuPiBox and MuPiBox NG are by the MuPiBox team.
+Not an official MuPiBox project. [MuPiBox](https://mupibox.de) and MuPiBox NG are by the MuPiBox team.
 
 ## License
 

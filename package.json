@@ -1,13 +1,32 @@
 {
   "name": "mupiverter",
   "version": "1.0.0",
-  "description": "Converts a MuPiBox Classic backup into a MuPiBox NG backup, entirely in the browser",
+  "description": "Converts a MuPiBox Classic backup into a MuPiBox NG backup, in the browser or on the command line",
   "private": true,
   "type": "module",
   "license": "MIT",
+  "homepage": "https://tomquist.github.io/MuPiVerter/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tomquist/MuPiVerter.git"
+  },
+  "keywords": [
+    "mupibox",
+    "mupibox-ng",
+    "backup",
+    "converter"
+  ],
+  "bin": {
+    "mupiverter": "dist-cli/mupiverter.js"
+  },
+  "files": [
+    "dist-cli"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
+    "build:cli": "vite build -c vite.cli.config.ts",
+    "prepare": "npm run build:cli",
     "preview": "vite preview",
     "typecheck": "tsc -p .",
     "test": "node --test \"test/*.test.ts\"",

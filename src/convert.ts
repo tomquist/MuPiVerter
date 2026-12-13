@@ -98,6 +98,11 @@ function stamp(date: Date): string {
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`
 }
 
+/** The file name the web page offers for a backup converted at `date` (local time). */
+export function outputFileName(date: Date): string {
+  return `mupibox-ng-backup-from-classic-${stamp(date)}.zip`
+}
+
 /** Converts a MuPiBox Classic backup into a MuPiBox NG backup. */
 export async function convert({
   SQL,
@@ -220,7 +225,7 @@ export async function convert({
       report: plan.report.entries,
       stats: plan.report.stats,
       manifest,
-      fileName: `mupibox-ng-backup-from-classic-${stamp(now)}.zip`,
+      fileName: outputFileName(now),
     }
   } finally {
     if (base?.db) base.db.close()

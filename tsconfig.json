@@ -15,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true
   },
-  "include": ["src", "test", "tools", "vite.config.ts"]
+  "include": ["src", "test", "tools", "vite.config.ts", "vite.cli.config.ts"]
 }
