@@ -9,18 +9,20 @@ There is also a command line version.
 
 ### On the command line
 
-Needs [Node.js](https://nodejs.org) 22 or newer. The command uses the same code as the web page:
+Needs [Node.js](https://nodejs.org) 22 or newer. The `mupiverter` command uses the same code as the web page:
 
 ```sh
-npm install -g github:tomquist/MuPiVerter        # installs the `mupiverter` command
-mupiverter mupibox-backup.zip                    # asks for the NG admin password, writes mupibox-ng-backup-from-classic-<date>.zip
+npm install -g https://github.com/tomquist/MuPiVerter/releases/latest/download/mupiverter.tgz
+mupiverter mupibox-backup.zip           # asks for the NG admin password, writes mupibox-ng-backup-from-classic-<date>.zip
 mupiverter mupibox-backup.zip -o ng.zip --password Geheim123 --language en
 mupiverter mupibox-backup.zip -o ng.zip --base ng-config-backup.zip   # merge into a backup of your NG box
-mupiverter --help                                # all options
+mupiverter --help                       # all options
 ```
 
-To run it once without installing: `npx github:tomquist/MuPiVerter mupibox-backup.zip`. The password can also
-come from the environment variable `MUPIVERTER_PASSWORD`; `--json` prints the report for scripts.
+CI rebuilds the package on every change of the default branch, once all tests pass. To run it once without
+installing: `npx https://github.com/tomquist/MuPiVerter/releases/latest/download/mupiverter.tgz mupibox-backup.zip`.
+The password can also come from the environment variable `MUPIVERTER_PASSWORD`. `--json` prints the report for
+scripts.
 
 ## What it does
 

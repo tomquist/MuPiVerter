@@ -183,6 +183,50 @@ jobs:
           NG_DRIFT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
+  # Publishes the mupiverter command as the asset of the rolling release "cli" (tag moved to each new commit):
+  #   npm install -g https://github.com/tomquist/MuPiVerter/releases/latest/download/mupiverter.tgz
+  # Only for pushes to the default branch, and only when NG accepts what the converter writes.
+  cli-release:
+    needs: [build, browser, ng-real]
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Pack
+        run: |
+          npm pack
+          mv mupiverter-*.tgz mupiverter.tgz
+      - name: Test the package
+        run: |
+          npm install -g ./mupiverter.tgz
+          mupiverter --version
+          mupiverter --help > /dev/null
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node dist-cli/mupiverter.js --version)
+          NOTES="The \`mupiverter\` command, version $VERSION (commit $GITHUB_SHA), rebuilt on every push to the default branch.
+
+          \`\`\`sh
+          npm install -g https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/mupiverter.tgz
+          mupiverter --help
+          \`\`\`"
+          git push --force origin "$GITHUB_SHA:refs/tags/cli"
+          if gh release view cli > /dev/null 2>&1; then
+            gh release upload cli mupiverter.tgz --clobber
+            gh release edit cli --title "mupiverter command" --notes "$NOTES" --latest
+          else
+            gh release create cli mupiverter.tgz --title "mupiverter command" --notes "$NOTES" --latest
+          fi
+
   # Publishes the default branch on GitHub Pages (Settings › Pages › Source: GitHub Actions),
   # only when the real NG accepts what the browsers converted.
   deploy:

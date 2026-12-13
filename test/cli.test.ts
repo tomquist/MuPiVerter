@@ -40,7 +40,7 @@ describe('mupiverter command', () => {
     assert.match(help.stdout, /Usage:\n {2}mupiverter <classic-backup\.zip\|data\.json> \[options\]/)
     const version = run(['-v'])
     assert.equal(version.code, 0)
-    assert.match(version.stdout.trim(), /^(dev|\d+\.\d+\.\d+)$/)
+    assert.match(version.stdout.trim(), /^(dev|\d+\.\d+\.\d+(\+[0-9a-f]{7})?)$/)
   })
 
   it('converts into a new NG backup that NG restores', async () => {
