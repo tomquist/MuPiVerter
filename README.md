@@ -60,8 +60,11 @@ The converter:
   - **RFID cards**: an emulated USB card reader (a named pipe at `/dev/input/eventN`, the key events of a
     keyboard-wedge reader) scans each converted card. Cards for local folders, radio and podcasts must start
     playback. Spotify, Audible and ARD cards must reach their provider, which has no account in CI;
-  - the same tests also run against NG's `test` channel (on every push and weekly), as an early warning. CI
-    fails when NG's `stable` channel moves past the pinned release.
+  - the same tests also run against NG's `test` channel, on every push and daily. Each run writes a drift report:
+    failed tests, the database schema a fresh NG creates, and how NG's default box settings differ from the
+    converter's template. When an NG release differs, or NG's `stable` channel moves past the pinned release, CI
+    opens a GitHub issue with the label `ng-drift` ([tools/ng-drift.ts](tools/ng-drift.ts)). It keeps the issue up
+    to date and closes it once the drift is gone.
 - is also tested offline by `tools/ngsim`, a Go program that replays NG's restore with the libraries NG uses
   (`archive/zip`, `mattn/go-sqlite3`). It covers `planRestore`, `verifyRestoreArchive`,
   `restoreSnapshotTables` in full and contents-only mode, and the box settings, navigation and RFID checks.
@@ -106,6 +109,9 @@ and [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD-3-Clause).
 | `src/convert.ts` | the whole conversion |
 | `tools/cli.ts` | command line version |
 | `tools/ngsim/` | NG restore replay for tests |
+| `tools/ng-default-settings.ts` | regenerates `src/ng-default-settings.ts` from a fresh NG backup |
+| `tools/ng-drift.ts` | drift report and `ng-drift` issues (CI) |
+| `test/ng-real*.ts`, `test/browser.e2e.ts` | end-to-end tests against the real NG and in browsers |
 
 Every push runs the tests and the build ([CI](.github/workflows/ci.yml)); a push to the default branch also
 publishes the site on GitHub Pages.

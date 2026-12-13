@@ -4,9 +4,9 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  # weekly: NG's test channel and new NG releases show up even without a push
+  # daily: NG's test channel and new NG releases show up even without a push (see the ng-drift job)
   schedule:
-    - cron: '17 5 * * 1'
+    - cron: '17 5 * * *'
 
 permissions:
   contents: read
@@ -113,7 +113,10 @@ jobs:
       - name: Restore and play in MuPiBox NG ${{ steps.ng.outputs.version }}
         id: restore
         continue-on-error: ${{ matrix.channel != 'stable' }}
-        run: node --test test/ng-real.test.ts
+        run: |
+          mkdir -p "$NG_OUT"
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$NG_OUT/junit.xml" test/ng-real.test.ts
         env:
           NG_DIR: ${{ runner.temp }}/ng
           NG_OUT: ${{ runner.temp }}/ng-out
@@ -122,6 +125,13 @@ jobs:
           NG_MEDIA_HOST: 192.0.2.10
       - if: steps.restore.outcome == 'failure' && matrix.channel != 'stable'
         run: echo "::warning title=MuPiBox NG ${{ steps.ng.outputs.version }} (${{ matrix.channel }})::Converted backups fail with NG's ${{ matrix.channel }} release. Check the job log before NG releases it."
+      - name: Drift report
+        if: always() && steps.ng.outcome == 'success'
+        run: node tools/ng-drift.ts report "$RUNNER_TEMP/ng-out"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          OUTCOME: ${{ steps.restore.outcome }}
+          NG_VERSION: ${{ steps.ng.outputs.version }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -143,6 +153,31 @@ jobs:
             echo "::error title=New MuPiBox NG release::NG $STABLE is out; the converter is verified against $PINNED. Update test/ng-release.json and regenerate src/ng-default-settings.ts (tools/ng-default-settings.ts)."
             exit 1
           fi
+
+  # Keeps one GitHub issue (label ng-drift) per NG version that differs from what the converter is verified
+  # against: failing real-NG tests, another database schema, changed default settings, a new stable release.
+  # Closes it once the drift is gone. Runs for the default branch only (daily schedule, pushes, manual runs).
+  ng-drift:
+    name: drift issue
+    needs: ng-real
+    if: always() && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ng-real-*
+          path: ${{ runner.temp }}/ng-results
+      - run: node tools/ng-drift.ts issues "$RUNNER_TEMP"/ng-results/*
+        env:
+          NG_DRIFT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
   # Publishes the default branch on GitHub Pages (Settings › Pages › Source: GitHub Actions),
   # only when the real NG accepts what the browsers converted.

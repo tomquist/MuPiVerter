@@ -9,7 +9,8 @@ import { after, describe, it } from 'node:test'
 
 import { convert, LANGUAGES } from '../src/convert.ts'
 import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
-import { scalar } from '../src/ng-schema.ts'
+import { scalar, schemaVersion } from '../src/ng-schema.ts'
+import { NG_SCHEMA_VERSION } from '../src/ng-schema-data.ts'
 import { SQL, zip } from './env.ts'
 import { ardFetch, library, makeClassicZip, makeRealShapedZip, nfc } from './fixtures.ts'
 import { CardReader, NG_DIR, NgServer } from './ng-real.ts'
@@ -89,13 +90,19 @@ async function server(name: string): Promise<NgServer> {
   return ng
 }
 
-/** A setting of an NG backup's database. */
-async function backupSetting(backup: Blob, key: string): Promise<unknown> {
+/** The database of an NG backup. */
+async function backupDatabase(backup: Blob) {
   const reader = new zip.ZipReader(new zip.BlobReader(backup))
   const entry = (await reader.getEntries()).find((e) => e.filename === 'database/mupibox.db')
   assert.ok(entry && !entry.directory)
   const db = new SQL.Database(await entry.getData(new zip.Uint8ArrayWriter()))
   await reader.close()
+  return db
+}
+
+/** A setting of an NG backup's database. */
+async function backupSetting(backup: Blob, key: string): Promise<unknown> {
+  const db = await backupDatabase(backup)
   try {
     return scalar(db, 'SELECT value FROM settings WHERE key=?', [key])
   } finally {
@@ -120,6 +127,26 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     for (const ng of servers) {
       if (OUT) fs.copyFileSync(ng.logFile, path.join(OUT, `${path.basename(ng.dir)}.log`))
       await ng.dispose()
+    }
+  })
+
+  // What tools/ng-drift.ts turns into a GitHub issue: how this NG differs from the release the converter is verified
+  // against. The pinned release must match exactly; other releases (NG's test channel) only report it.
+  it('reports how this NG differs from the converter', async () => {
+    const ng = await server('drift')
+    await ng.setPassword('Vorher123')
+    const own = await ng.downloadBackup()
+    if (OUT) fs.writeFileSync(path.join(OUT, 'ng-own-backup.zip'), Buffer.from(await own.arrayBuffer()))
+    const { version } = (await ng.get('/api/health')).body as { version: string }
+    const db = await backupDatabase(own)
+    const schema = schemaVersion(db)
+    db.close()
+    const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
+    const drift = { version, pinned: PINNED.version, schema, converterSchema: NG_SCHEMA_VERSION, settings: settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh) }
+    keep('drift.json', drift)
+    if (version === PINNED.version) {
+      assert.equal(schema, NG_SCHEMA_VERSION, 'NG creates another schema than the converter writes')
+      assert.deepEqual(drift.settings, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
     }
   })
 
@@ -288,16 +315,6 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     const ng = await server('merge')
     await ng.setPassword('Vorher123')
     const own = await ng.downloadBackup()
-    if (OUT) fs.writeFileSync(path.join(OUT, 'ng-own-backup.zip'), Buffer.from(await own.arrayBuffer()))
-    // the settings template of fresh conversions is what the pinned NG release writes on a fresh box; other releases
-    // (NG's test channel) only report how their defaults differ
-    const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
-    const drift = settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh)
-    const { version } = (await ng.get('/api/health')).body as { version: string }
-    keep('settings-drift.json', { version, pinned: PINNED.version, drift })
-    if (version === PINNED.version) {
-      assert.deepEqual(drift, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
-    }
     const out = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), baseFile: own, options: { mode: 'append', resolveArd: false }, now: NOW })
     assert.ok(out.result)
     keep('merge-report.json', out.report)
