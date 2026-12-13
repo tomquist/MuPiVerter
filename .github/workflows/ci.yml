@@ -57,6 +57,8 @@ jobs:
       - run: npm run test:browser
         env:
           BROWSERS: chromium,firefox,webkit
+          # the ARD lookup against the real API: fails when ARD Audiothek stops answering browsers (CORS)
+          ARD_LIVE: '1'
           E2E_OUT: ${{ runner.temp }}/browser-backups
       - uses: actions/upload-artifact@v4
         with:

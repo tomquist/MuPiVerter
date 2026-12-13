@@ -92,20 +92,22 @@ for (const name of browsers) {
     before(async () => {
       fs.mkdirSync(OUT, { recursive: true })
       site = await serve()
-      browser = await engine.launch()
+      // (E2E_PROXY: an HTTP proxy for the browsers' requests to the internet, where the machine has no direct access)
+      const proxy = process.env.E2E_PROXY
+      browser = await engine.launch(proxy ? { proxy: { server: proxy, bypass: 'localhost,127.0.0.1' } } : {})
     })
     after(async () => {
       await browser?.close()
       site?.close()
     })
 
-    async function open(): Promise<Page> {
+    async function open({ realArd = false } = {}): Promise<Page> {
       const page = await browser.newPage({ acceptDownloads: true })
       page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
       page.on('console', (m) => {
         if (m.type() === 'error') errors.push(`${name}: ${m.text()}`)
       })
-      await mockArd(page)
+      if (!realArd) await mockArd(page)
       await page.goto(site.url)
       return page
     }
@@ -153,6 +155,22 @@ for (const name of browsers) {
       const { summary, file: saved } = await convertAndDownload(page, `${name}-replace.zip`)
       assert.match(summary, /^4 (categories|Kategorien)/)
       await checkWithNgsim(saved)
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    // the page asks ARD Audiothek from the browser: only works while its API allows other origins (CORS)
+    it('looks up ARD shows at the real ARD Audiothek', { skip: !process.env.ARD_LIVE && 'ARD_LIVE is not set' }, async () => {
+      const page = await open({ realArd: true })
+      await page.click('[data-ui-lang=en]')
+      await page.setInputFiles('#classic-file', await file('mupibox-backup.zip', await makeClassicZip({ media: false })))
+      await page.fill('#password', PASSWORD)
+      await page.fill('#password2', PASSWORD)
+      await page.check('#resolve-ard')
+      await convertAndDownload(page, `${name}-ard.zip`)
+      const report = (await page.textContent('#report')) ?? ''
+      assert.ok(!report.includes('ARD Audiothek could not be asked'), report)
+      assert.ok(!report.includes('ARD show "Betthupferl"'), `the ARD show was taken over: ${report}`)
       assert.deepEqual(errors, [])
       await page.close()
     })
