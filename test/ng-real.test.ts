@@ -2,6 +2,8 @@
 // Runs when NG_DIR points at an unpacked NG release (CI does this on an arm64 runner); skipped otherwise.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
@@ -9,13 +11,52 @@ import { convert, LANGUAGES } from '../src/convert.ts'
 import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
 import { scalar } from '../src/ng-schema.ts'
 import { SQL, zip } from './env.ts'
-import { ardFetch, makeClassicZip, makeRealShapedZip } from './fixtures.ts'
-import { NG_DIR, NgServer } from './ng-real.ts'
+import { ardFetch, library, makeClassicZip, makeRealShapedZip, nfc } from './fixtures.ts'
+import { CardReader, NG_DIR, NgServer } from './ng-real.ts'
 
 const PASSWORD = 'Geheim123'
 const NOW = new Date('2026-12-13T10:00:00Z')
 const OUT = process.env.NG_OUT ?? ''
 const servers: NgServer[] = []
+// a named pipe at /dev/input/eventN that stands in for a USB card reader (CI creates it); card tests are skipped without
+const CARD_READER = process.env.NG_CARD_READER ?? ''
+// NG fetches podcast feeds only from public addresses (no loopback, private or link-local): CI puts a TEST-NET address
+// on the loopback interface for this; without it the first external IPv4 address of the machine is used
+const MEDIA_HOST = process.env.NG_MEDIA_HOST ?? externalAddress()
+
+function externalAddress(): string {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address
+  }
+  return ''
+}
+
+/** Serves podcast feeds (any *.xml path, titled "Feed <name>") and their episodes, standing in for the internet. */
+async function mediaHost(host: string) {
+  const requests: string[] = []
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
+    requests.push(url.pathname)
+    const feed = url.pathname.match(/^\/(.+)\.xml$/)
+    if (feed) {
+      res.setHeader('Content-Type', 'application/rss+xml')
+      res.end(
+        `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Feed ${feed[1]}</title>` +
+          `<item><title>Episode ${feed[1]}</title><guid>${feed[1]}-1</guid><pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate>` +
+          `<enclosure url="http://${req.headers.host}/${feed[1]}-1.mp3" type="audio/mpeg" length="1024"/></item></channel></rss>`,
+      )
+    } else {
+      res.setHeader('Content-Type', 'audio/mpeg')
+      res.end(Buffer.alloc(1024))
+    }
+  })
+  await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  return { url: `http://${host}:${port}`, requests, close: () => new Promise((resolve) => server.close(resolve)) }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Keeps what NG answered, for the CI artifact and for reading in the log. */
 function keep(name: string, value: unknown) {
@@ -108,6 +149,111 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     await ng.launch()
     await ng.login(PASSWORD)
     assert.equal(JSON.stringify((await ng.get('/api/admin/navigation')).body), nav)
+  })
+
+  it('plays the converted media and RFID cards', { skip: !MEDIA_HOST && 'no external address for the podcast feeds' }, async () => {
+    const host = await mediaHost(MEDIA_HOST)
+    try {
+      const ng = await server('play')
+      await ng.setPassword('Vorher123')
+      // the fixture with its podcast feeds served from here
+      const local = <T>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll('http://example.org/', `${host.url}/`))
+      const out = await convert({
+        SQL,
+        classicFile: await makeClassicZip({ lib: local(library), tags: local(nfc) }),
+        options: { language: 'de', adminPassword: PASSWORD, includeMedia: true, resumeCategory: true, resolveArd: true },
+        fetchFn: ardFetch,
+        now: NOW,
+      })
+      assert.ok(out.result)
+      const restored = await ng.restore(out.result)
+      assert.equal(restored.status, 200, restored.text)
+      // NG applies the audio settings when the player starts
+      await ng.stop()
+      await ng.launch()
+      await ng.login(PASSWORD)
+      const idle = (await ng.get('/api/status')).body
+      assert.equal(idle.volume, 40, 'startup volume')
+      assert.equal(idle.max_volume, 80, 'maximum volume')
+
+      // everything on the home screen that plays without an account or internet service: local folders, radio, podcasts
+      const played: Record<string, string[]> = { 'local-library': [], radio: [], podcast: [] }
+      const notPlayed: string[] = []
+      const play = async (target: { provider: string; name?: string }, expected: string) => {
+        const r = await ng.request('POST', '/api/content/play', target)
+        assert.equal(r.status, 200, `play ${JSON.stringify(target)}: ${r.text}`)
+        assert.equal(r.body.started, true, r.text)
+        assert.equal(r.body.status.state, 'playing', r.text)
+        assert.equal(r.body.status.folder, expected, r.text)
+        played[target.provider]!.push(expected)
+      }
+      const browse = async (target: Record<string, string>) => {
+        const r = await ng.request('GET', `/api/content/browse?${new URLSearchParams(target)}`)
+        assert.equal(r.status, 200, `browse ${JSON.stringify(target)}: ${r.text}`)
+        return r.body as { title?: string; items: any[] }
+      }
+      const visit = async (entry: any, title: string, parentTitle = ''): Promise<void> => {
+        const target = entry.playback_target
+        const container = entry.browse_target
+        if (target && target.provider in played) await play(target, target.provider === 'podcast' ? parentTitle : target.name)
+        else if (container && ['collection', 'local-library', 'podcast'].includes(container.provider)) {
+          const children = await browse(container)
+          for (const child of children.items) await visit(child, child.display_name, children.title)
+        } else notPlayed.push(`${entry.kind ?? entry.type} ${title}`)
+      }
+      const home = (await ng.get('/api/home')).body
+      for (const category of home.categories) for (const row of category.rows) for (const item of row.items) await visit(item, item.title)
+      keep('play-results.json', { played, notPlayed })
+      const sorted = (list: string[]) => [...new Set(list)].sort()
+      assert.deepEqual(sorted(played['local-library']!), ['Einzelalbum', 'Folge 1', 'Folge 2', 'Weihnachten'])
+      assert.deepEqual(sorted(played.radio!), ['1LIVE', 'Radio Teddy', 'WDR 2'])
+      assert.deepEqual(sorted(played.podcast!), ['Feed feed', 'Feed kakadu'])
+
+      if (!CARD_READER) return
+      // the Classic RFID cards, scanned on an emulated USB reader
+      const reader = new CardReader(CARD_READER)
+      try {
+        const connected = await ng.request('POST', '/api/admin/rfid/reader', { reader_type: 'hid-keyboard-wedge', device_path: CARD_READER })
+        assert.equal(connected.status, 200, connected.text)
+        // what each card does: plays (status shows it) or is handed to its provider, which is not set up here
+        const cards: Record<string, { plays?: string; provider?: string }> = {
+          '04A1B2C3': { provider: 'spotify-album' },
+          '04A1B2C4': { plays: 'Folge 1' },
+          '04A1B2C5': { plays: 'WDR 2' },
+          '04A1B2C6': { provider: 'spotify-playlist' },
+          '04A1B2C7': { plays: 'Feed feed' },
+          '04A1B2C9': { provider: 'audible-book' },
+          '04A1B2CA': { provider: 'spotify-album' },
+          '04A1B2CC': { provider: 'ard-sounds-show' },
+        }
+        const bindings = (await ng.get('/api/admin/rfid/bindings')).body.bindings as { tag_uid: string }[]
+        assert.deepEqual(bindings.map((b) => b.tag_uid).sort(), Object.keys(cards).sort())
+        const scans: Record<string, string> = {}
+        for (const [uid, expected] of Object.entries(cards)) {
+          const before = (await ng.get('/api/status')).body
+          const offset = ng.logSize()
+          reader.scan(uid)
+          let outcome = ''
+          for (let i = 0; i < 80 && !outcome; i++) {
+            await sleep(250)
+            const failed = ng.logSince(offset).match(/rfid\/barcode playback failed \(type=([a-z-]+)[^)]*\): (.*)/)
+            const now = (await ng.get('/api/status')).body
+            if (failed) outcome = `handed to ${failed[1]}: ${failed[2]}`
+            else if (now.playback_session !== before.playback_session && now.state === 'playing') outcome = `plays ${now.folder}`
+          }
+          scans[uid] = outcome
+          if (expected.plays) assert.equal(outcome, `plays ${expected.plays}`, `card ${uid}\n${ng.logSince(offset)}`)
+          else assert.match(outcome, new RegExp(`^handed to ${expected.provider}:`), `card ${uid}\n${ng.logSince(offset)}`)
+          await sleep(1600) // NG ignores scans within its debounce time
+        }
+        keep('card-scans.json', scans)
+      } finally {
+        reader.close()
+      }
+      assert.ok(host.requests.includes('/feed.xml') && host.requests.includes('/kakadu.xml'), `feeds fetched: ${host.requests}`)
+    } finally {
+      await host.close()
+    }
   })
 
   it('restores the contents only', async () => {

@@ -47,16 +47,35 @@ The converter:
 - creates the database by replaying NG's migrations statement by statement (sql.js), or upgrades the
   database of an NG backup the same way;
 - writes manifest and sections exactly as NG names and checks them;
-- is tested against the **real NG server** on every push: CI downloads the official NG 1.1.0 release (pinned by
-  checksum), starts it with NG's simulated audio backend on an arm64 runner and restores converted backups
-  through NG's admin API: a full restore (then a restart on the restored database), a contents-only restore,
-  a merge into a backup NG made itself, a conversion in each language, and one shaped like a real Classic
-  backup. It reads categories, RFID cards and settings back from NG ([test/ng-real.test.ts](test/ng-real.test.ts)).
+- is tested end to end on every push:
+  - the **web page** converts in Chromium, Firefox and WebKit (Playwright, [test/browser.e2e.ts](test/browser.e2e.ts));
+  - the **real NG server** restores what the browsers produced, plus more conversions. CI downloads the official
+    NG release (1.1.0, pinned by checksum), starts it with NG's simulated audio backend on an arm64 runner and
+    restores through NG's admin API: a full restore (then a restart on the restored database), a contents-only
+    restore, a merge into a backup NG made itself, a conversion in each language, and one shaped like a real
+    Classic backup. It reads categories, RFID cards and settings back from NG
+    ([test/ng-real.test.ts](test/ng-real.test.ts));
+  - **playback** through NG's API: every local folder, radio station and podcast episode of the converted home
+    screen is started. Podcast feeds come from a local test server;
+  - **RFID cards**: an emulated USB card reader (a named pipe at `/dev/input/eventN`, the key events of a
+    keyboard-wedge reader) scans each converted card. Cards for local folders, radio and podcasts must start
+    playback. Spotify, Audible and ARD cards must reach their provider, which has no account in CI;
+  - the same tests also run against NG's `test` channel (on every push and weekly), as an early warning. CI
+    fails when NG's `stable` channel moves past the pinned release.
 - is also tested offline by `tools/ngsim`, a Go program that replays NG's restore with the libraries NG uses
   (`archive/zip`, `mattn/go-sqlite3`). It covers `planRestore`, `verifyRestoreArchive`,
   `restoreSnapshotTables` in full and contents-only mode, and the box settings, navigation and RFID checks.
 
-What the tests cannot show is playback: whether Spotify, radio or a card actually plays needs a real box.
+What CI cannot show is playback through an account: Spotify, Audible and ARD Sounds content is checked up to the
+point where NG hands it to the provider.
+
+To run the real-NG tests on an x64 machine, unpack an NG release and use qemu user emulation:
+
+```sh
+NG_DIR=path/to/mupibox-ng-1.1.0-linux-arm64 NG_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
+  node --test test/ng-real.test.ts
+# as root, with an emulated card reader: mkfifo -m 666 /dev/input/event250; NG_CARD_READER=/dev/input/event250 …
+```
 
 ## Development
 

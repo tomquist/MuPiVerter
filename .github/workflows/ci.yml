@@ -63,7 +63,7 @@ jobs:
   # release binary (arm64 only), run with NG's simulated audio backend. "stable" is the release pinned in
   # test/ng-release.json and must pass; "test" is NG's current test release, an early warning only.
   ng-real:
-    name: restore into MuPiBox NG (${{ matrix.channel }})
+    name: restore and play in MuPiBox NG (${{ matrix.channel }})
     needs: browser
     runs-on: ubuntu-24.04-arm
     strategy:
@@ -103,7 +103,14 @@ jobs:
           tar xzf ng.tgz -C "$RUNNER_TEMP/ng" --strip-components=1
           "$RUNNER_TEMP/ng/bin/mupibox" -version
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Restore into MuPiBox NG ${{ steps.ng.outputs.version }}
+      # A USB card reader as NG sees one is a key-event device at /dev/input/eventN: a named pipe there stands in for
+      # it. NG fetches podcast feeds only from public addresses, so the test's feed server gets a TEST-NET address.
+      - name: Emulated card reader and media host
+        run: |
+          sudo mkdir -p /dev/input
+          sudo mkfifo -m 666 /dev/input/event250
+          sudo ip addr add 192.0.2.10/32 dev lo
+      - name: Restore and play in MuPiBox NG ${{ steps.ng.outputs.version }}
         id: restore
         continue-on-error: ${{ matrix.channel != 'stable' }}
         run: node --test test/ng-real.test.ts
@@ -111,6 +118,8 @@ jobs:
           NG_DIR: ${{ runner.temp }}/ng
           NG_OUT: ${{ runner.temp }}/ng-out
           BROWSER_BACKUPS: ${{ runner.temp }}/browser-backups
+          NG_CARD_READER: /dev/input/event250
+          NG_MEDIA_HOST: 192.0.2.10
       - if: steps.restore.outcome == 'failure' && matrix.channel != 'stable'
         run: echo "::warning title=MuPiBox NG ${{ steps.ng.outputs.version }} (${{ matrix.channel }})::Converted backups fail with NG's ${{ matrix.channel }} release. Check the job log before NG releases it."
       - if: always()

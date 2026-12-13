@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 export const NG_DIR = process.env.NG_DIR ?? ''
+// Optional wrapper for the binary, e.g. "qemu-aarch64-static -L /usr/aarch64-linux-gnu" on an x64 machine
+const NG_RUNNER = (process.env.NG_RUNNER ?? '').split(' ').filter(Boolean)
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -65,7 +67,8 @@ export class NgServer {
     const configFile = path.join(this.dir, 'config.json')
     fs.writeFileSync(configFile, JSON.stringify(config, null, 2))
     const log = fs.openSync(this.logFile, 'a')
-    this.process = spawn(path.join(NG_DIR, 'bin', 'mupibox'), ['-config', configFile], {
+    const [command, ...args] = [...NG_RUNNER, path.join(NG_DIR, 'bin', 'mupibox'), '-config', configFile]
+    this.process = spawn(command!, args, {
       cwd: path.join(this.dir, 'data'),
       env: { ...process.env, XDG_RUNTIME_DIR: path.join(this.dir, 'run'), PIPEWIRE_RUNTIME_DIR: path.join(this.dir, 'run') },
       stdio: ['ignore', log, log],
@@ -85,6 +88,23 @@ export class NgServer {
       await sleep(250)
     }
     throw new Error(`NG did not answer /api/health within 90 s:\n${this.log()}`)
+  }
+
+  /** Everything NG logged since the given position of its log (see logSize). */
+  logSince(offset: number): string {
+    try {
+      return fs.readFileSync(this.logFile).subarray(offset).toString('utf8')
+    } catch {
+      return ''
+    }
+  }
+
+  logSize(): number {
+    try {
+      return fs.statSync(this.logFile).size
+    } catch {
+      return 0
+    }
   }
 
   log(): string {
@@ -175,5 +195,55 @@ export class NgServer {
   async dispose(): Promise<void> {
     await this.stop()
     if (!process.env.NG_KEEP) fs.rmSync(this.dir, { recursive: true, force: true })
+  }
+}
+
+// Linux input key codes of what a keyboard-wedge reader types: the UID in hex, then Enter
+const KEY_CODES: Record<string, number> = {
+  '1': 2, '2': 3, '3': 4, '4': 5, '5': 6, '6': 7, '7': 8, '8': 9, '9': 10, '0': 11,
+  A: 30, B: 48, C: 46, D: 32, E: 18, F: 33, '\n': 28,
+}
+
+/** The input_event records (struct timeval, type, code, value) a USB keyboard-wedge reader sends for a text. */
+export function keyEvents(text: string): Buffer {
+  const events: Buffer[] = []
+  const event = (type: number, code: number, value: number) => {
+    const b = Buffer.alloc(24)
+    b.writeUInt16LE(type, 16)
+    b.writeUInt16LE(code, 18)
+    b.writeInt32LE(value, 20)
+    events.push(b)
+  }
+  for (const ch of text.toUpperCase()) {
+    const code = KEY_CODES[ch]
+    if (code === undefined) throw new Error(`a card reader cannot type ${JSON.stringify(ch)}`)
+    event(1, code, 1) // EV_KEY press
+    event(0, 0, 0) // EV_SYN
+    event(1, code, 0) // EV_KEY release
+    event(0, 0, 0)
+  }
+  return Buffer.concat(events)
+}
+
+/**
+ * An emulated USB card reader of the kind NG drives as "hid-keyboard-wedge": NG reads key events from
+ * /dev/input/eventN, so a named pipe at such a path (CI creates it, see ci.yml) stands in for the device.
+ */
+export class CardReader {
+  readonly devicePath: string
+  private fd: number
+
+  constructor(devicePath: string) {
+    this.devicePath = devicePath
+    // opened for reading and writing, so NG never sees the end of the pipe
+    this.fd = fs.openSync(devicePath, 'r+')
+  }
+
+  scan(uid: string): void {
+    fs.writeSync(this.fd, keyEvents(`${uid}\n`))
+  }
+
+  close(): void {
+    fs.closeSync(this.fd)
   }
 }

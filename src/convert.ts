@@ -212,6 +212,9 @@ export async function convert({
     plan.report.stats.categories = plan.categories.length
     plan.report.stats.rows = db.rowsWritten
     plan.report.stats.rfidCards = db.cardsWritten
+    if (db.cardsWritten && !base) {
+      plan.report.info(`NG reads the ${db.cardsWritten} RFID card(s) once its card reader is connected under Settings → Hardware → RFID.`)
+    }
     return {
       result,
       report: plan.report.entries,
