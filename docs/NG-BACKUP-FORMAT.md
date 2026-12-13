@@ -1,0 +1,124 @@
+# MuPiBox NG backup format (NG 1.1.0)
+
+The NG source repository is private. This description comes from the public, signed release
+`mupibox-ng-1.1.0-linux-arm64.tar.gz` (releases.mupibox.de). Its `bin/mupibox` is an unstripped Go binary
+with debug info. SQL statements, struct layouts and JSON tags, lookup tables and the embedded admin UI were
+read out of that binary, along with the public NG documentation. NG remains the reference; this is what
+MuPiVerter relies on.
+
+## Archive
+
+A ZIP file (Go `archive/zip`, ZIP64 understood) with:
+
+| Entry | Content |
+| --- | --- |
+| `manifest.json` | written first, see below |
+| `database/mupibox.db` | SQLite database (a consistent snapshot of `/var/lib/mupibox-ng/mupibox.db`) |
+| `files/state/<name>` | section `state` (flat, no sub folders) |
+| `files/sounds/<name>` | section `sounds`: custom sounds (flat) |
+| `files/artwork/<name>` | section `artwork`: custom covers and the artwork cache (flat) |
+| `media/<path>` | section `media`: the music folder `/srv/mupibox/music` (nested), only in a backup with media |
+| `files/offline-podcasts/<name>` | section `offline_podcasts` (flat), only in a backup with media |
+
+The restore (`planRestore`) refuses an archive when:
+
+- it holds no `database/mupibox.db` or more than one,
+- a name is not clean (`path.Clean(name) != name`, `..`, backslash, absolute),
+- a name is outside the sections, or a flat section holds a sub folder,
+- an entry is not a regular file (links, devices),
+- `manifest.json` cannot be decoded, or `format` > 2 ("backup format %d was created by a newer MuPiBox version").
+
+`verifyRestoreArchive` then extracts every entry, which checks every CRC, and checks the free space.
+File names with `.tmp-` or `.part` are left out of NG's own backups.
+
+### manifest.json
+
+```json
+{"format":2,"created_at":"2026-12-13T10:00:00Z","version":"1.1.0","includes_media":true,"sections":["database","artwork","media"]}
+```
+
+Go struct `backupManifest`: `format` int, `created_at` time, `version` string, `includes_media` bool,
+`contents_only` bool (omitempty), `sections` []string (omitempty).
+
+## Database restore
+
+`Store.restoreSnapshotTables`:
+
+1. `ATTACH DATABASE ? AS backup`, then `PRAGMA backup.integrity_check` must return `ok`.
+2. For each table of `restoreTables` (below), the restore uses the columns found in both the live table and the
+   backup table. It deletes the live rows and runs `INSERT INTO t(cols) SELECT cols FROM backup.t`.
+   - `settings`: `WHERE key != 'box.id'`, so the box keeps its id.
+   - `navigation_nodes`: two passes, `parent_id IS NULL` first, then `parent_id IS NOT NULL`.
+   - `playback_progress` also clears `audible_cloud_positions`.
+3. A missing required table fails with "invalid backup database: missing table %s".
+
+`restoreTables` (required ones marked ★): settings★, navigation_nodes★, navigation_labels★, playback_progress★,
+listening_history, listening_overrides, listening_album_completions, media_favorites, spotify_content_items,
+spotify_artist_album_exclusions, radio_stations, external_content_items, rfid_bindings, rfid_reward_cards,
+battery_samples.
+
+**Restore contents only** (`contents_only=true`) restores only the portable content tables. These are
+navigation_nodes, navigation_labels, spotify_content_items, spotify_artist_album_exclusions, radio_stations,
+external_content_items, media_favorites and spotify_metadata_cache. Settings, progress and **RFID cards stay as
+they are on the box**.
+
+After the tables:
+
+- `LoadBoxSettings` must find `settings.key = 'box.settings'` ("restored backup has no box settings").
+- `ValidateBoxSettings` and `LoadAdditionalHostnames` run.
+- The library is rescanned, the files of the sections are installed, and admin sessions are revoked.
+
+## Schema
+
+Schema version 28 (NG 1.1.0). `src/ng-schema-data.js` holds every migration statement in the order
+`Store.migrate` runs them, generated from the binary. Timestamps are written as Go's RFC 3339 with nanoseconds.
+
+## Settings
+
+| Key | Value |
+| --- | --- |
+| `box.settings` | JSON of `BoxSettings`. The restore reads it into a zero struct, then normalizes it (defaults filled in); `{"language":"de","admin_language":"de"}` is a valid factory state. `admin_language` must be one of en, de, fr, es, it, nl, sv. |
+| `admin.password_hash` | `pbkdf2-sha256$210000$<salt>$<key>`: PBKDF2-HMAC-SHA256, 16-byte salt, 32-byte key, Go `base64.RawStdEncoding`. Passwords: at least 6 characters with letters and digits, at most 128 bytes. |
+| `box.id` | UUIDv4 of the box (never restored) |
+
+## Content model
+
+`navigation_nodes` with `node_type` `category` (no parent) or `row` (parent = category).
+Labels live in `navigation_labels(node_id, language, label)`, non-empty and at most 160 bytes. Node ids match
+`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; the admin UI uses `category-<ms>-<n>` and `media-<ms>-<n>`.
+
+| provider | source_type / source_ref |
+| --- | --- |
+| `local-library` | `library` (whole library) or `path` + folder relative to `/srv/mupibox/music` |
+| `nas-library` | `path` + NAS source reference |
+| `mixed-collection` | `rows` + JSON array of row ids of the same category; `collection=1` |
+| `resume-list` | `limit` + `1`…`100` |
+| `audible` | `book` + ASIN, or `collection` |
+| `spotify` | empty; items in `spotify_content_items` |
+| `radio` | empty; stations in `radio_stations` |
+| `podcast` | `feed` + feed URL |
+| `ard-sounds` | `show` + `urn:ard:show:<hex>` or a show URL |
+| `stream` | `url` + URL |
+| `tidal` | `library`/`artist`/`album`/`playlist`/`track` + id (numeric, playlists `[A-Za-z0-9_-]`) |
+| `jellyfin`, `music-assistant` | empty; items in `external_content_items` |
+
+Sort modes: manual, alpha_asc, alpha_desc, natural_*, date_*, numeric_*. Display modes: inherit, vertical,
+horizontal, coverflow. The admin UI creates rows with `sort_mode='manual'`, `display_mode='inherit'`,
+`offline_cache_mode='off'`; categories get `alpha_asc`.
+
+- **Spotify item** id: `spotify-<type>-<id>`, unique across the box. `provider_uri` is `spotify:<type>:<id>`,
+  and `playback_sort` is `spotify`.
+- **Radio station** id: UUIDv4. Own artwork is stored in the artwork section as
+  `hex(sha256("radio:<station id>")[:16]) + ext` and named in `artwork_cache_path`.
+- **Local folder** id (RFID): hex of the first 16 bytes of SHA-256 of the folder path relative to the music root.
+
+## RFID cards
+
+`rfid_bindings(id, reader_id, tag_uid, target_type, target_id, created_at, updated_at)`.
+
+- `tag_uid`: upper-case hex.
+- `reader_id`: NULL when the card is not tied to a reader.
+- New cards may have these target types: `local-folder` (folder id), `navigation-row` (a row with one playable
+  item: a Spotify album or playlist, one radio station, an Audible book, a podcast feed, an ARD show, a local
+  folder), `spotify-album`, `radio-station`, `audible-book`, `ard-sounds-episode`, `player-action`,
+  `reward-daily-time` and `community-app`.

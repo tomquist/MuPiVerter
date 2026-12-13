@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import { describe, it } from 'node:test'
+
+import { convert } from '../src/convert.js'
+import { MIGRATIONS, PRELUDE } from '../src/ng-schema-data.js'
+import { createDatabase, NG_SCHEMA_VERSION, schemaVersion, tableColumns } from '../src/ng-schema.js'
+import { classifyEntryName } from '../src/ngzip.js'
+import { normalizeMedium, normalizeUid } from '../src/plan.js'
+import { checkAdminPassword, hashAdminPassword, shortHash } from '../src/util.js'
+import { SQL, zip } from './env.js'
+import { ardFetch, library, makeClassicZip, makeRealShapedZip } from './fixtures.js'
+import { ngsim, ngsimAvailable } from './ngsim.js'
+
+const NOW = new Date('2026-12-13T10:00:00.123Z')
+const PASSWORD = 'Geheim123'
+const withGo = ngsimAvailable()
+
+async function readOutput(blob) {
+  const reader = new zip.ZipReader(new zip.BlobReader(blob))
+  const entries = await reader.getEntries()
+  const manifest = JSON.parse(await entries[0].getData(new zip.TextWriter()))
+  const dbEntry = entries.find((e) => e.filename === 'database/mupibox.db')
+  const db = new SQL.Database(await dbEntry.getData(new zip.Uint8ArrayWriter()))
+  const names = entries.map((e) => e.filename)
+  await reader.close()
+  return { manifest, db, names, entries }
+}
+
+function rows(db, sql, params = []) {
+  const stmt = db.prepare(sql)
+  stmt.bind(params)
+  const out = []
+  while (stmt.step()) out.push(stmt.getAsObject())
+  stmt.free()
+  return out
+}
+
+const labelOf = (db, id) => rows(db, 'SELECT label FROM navigation_labels WHERE node_id=?', [id])[0]?.label
+
+describe('NG schema', () => {
+  it('replays all migrations up to schema 28', () => {
+    const db = createDatabase(SQL)
+    assert.equal(schemaVersion(db), NG_SCHEMA_VERSION)
+    const tables = rows(db, "SELECT name FROM sqlite_master WHERE type='table'").map((r) => r.name)
+    for (const t of ['settings', 'navigation_nodes', 'navigation_labels', 'playback_progress', 'listening_history', 'listening_overrides', 'listening_album_completions', 'media_favorites', 'spotify_content_items', 'spotify_artist_album_exclusions', 'radio_stations', 'external_content_items', 'rfid_bindings', 'rfid_reward_cards', 'battery_samples', 'admin_sessions', 'audible_cloud_positions']) {
+      assert.ok(tables.includes(t), `table ${t}`)
+    }
+    assert.deepEqual(tableColumns(db, 'navigation_nodes'), ['id', 'parent_id', 'node_type', 'sort_order', 'enabled', 'provider', 'source_type', 'source_ref', 'sort_mode', 'flatten_children', 'offline_cache_mode', 'child_offline_downloads', 'display_mode', 'collection'])
+    assert.ok(tableColumns(db, 'spotify_content_items').includes('playback_sort'))
+    assert.ok(tableColumns(db, 'battery_samples').includes('power_state'))
+    assert.equal(rows(db, 'PRAGMA integrity_check')[0].integrity_check, 'ok')
+    db.close()
+  })
+})
+
+describe('helpers', () => {
+  it('hashes the admin password like NG (PBKDF2-HMAC-SHA256, 210000 rounds)', async () => {
+    const salt = new Uint8Array(16).map((_, i) => i)
+    const hash = await hashAdminPassword(PASSWORD, salt)
+    const [scheme, rounds, s64, k64] = hash.split('$')
+    assert.equal(scheme, 'pbkdf2-sha256')
+    assert.equal(rounds, '210000')
+    assert.equal(s64, Buffer.from(salt).toString('base64').replace(/=+$/, ''))
+    const expected = crypto.pbkdf2Sync(PASSWORD, Buffer.from(salt), 210000, 32, 'sha256').toString('base64').replace(/=+$/, '')
+    assert.equal(k64, expected)
+    assert.match(hash, /^pbkdf2-sha256\$210000\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/)
+  })
+
+  it('checks the admin password rules', () => {
+    assert.equal(checkAdminPassword('Geheim123'), '')
+    assert.notEqual(checkAdminPassword('abc12'), '')
+    assert.notEqual(checkAdminPassword('abcdefgh'), '')
+    assert.notEqual(checkAdminPassword('12345678'), '')
+    assert.notEqual(checkAdminPassword('a1'.repeat(65)), '')
+  })
+
+  it('makes NG folder ids from the relative path', async () => {
+    const p = 'audiobook/Benjamin Blümchen/Folge 1'
+    assert.equal(await shortHash(p), crypto.createHash('sha256').update(p).digest('hex').slice(0, 32))
+  })
+
+  it('normalizes tag UIDs and Classic media', () => {
+    assert.equal(normalizeUid('04:a1-b2 c3'), '04A1B2C3')
+    assert.equal(normalizeUid('xyz'), '')
+    assert.equal(normalizeMedium(library[0]).spotifyType, 'album')
+    assert.equal(normalizeMedium(library[2]).spotifyType, 'artist')
+    assert.equal(normalizeMedium(library[3]).spotifyType, 'playlist')
+    assert.equal(normalizeMedium(library[6]).kind, 'unsupported')
+    assert.equal(normalizeMedium({ type: 'spotify', category: 'music', artist: 'a', spotify_url: 'https://open.spotify.com/intl-de/album/4uLU6hMCjMI75M1A2tKUQC?si=1' }).spotifyId, '4uLU6hMCjMI75M1A2tKUQC')
+    assert.equal(normalizeMedium(library[13]).kind, 'ard')
+    assert.deepEqual(normalizeMedium(library[18]).path, 'audiobook/Benjamin Blümchen/Folge 1')
+    assert.equal(normalizeMedium({ type: 'library', category: 'audiobook', libraryPath: '../etc/passwd' }).kind, 'unsupported')
+    assert.equal(normalizeMedium({ type: 'spotify', category: 'music', artist: 'A', title: 'B', id: 'x', artist_override: 'C' }).group, 'C')
+  })
+
+  it('classifies archive names like NG', () => {
+    assert.equal(classifyEntryName('media/audiobook/a/b.mp3').section, 'media')
+    assert.equal(classifyEntryName('files/artwork/abc.png').section, 'artwork')
+    assert.ok(classifyEntryName('files/artwork/x/abc.png').error)
+    assert.ok(classifyEntryName('media/../x').error)
+    assert.ok(classifyEntryName('other.txt').error)
+    assert.ok(classifyEntryName('media//a').error)
+  })
+})
+
+describe('conversion', () => {
+  it('converts a full Classic backup into a valid NG backup', async () => {
+    const classicFile = await makeClassicZip()
+    const out = await convert({ zip, SQL, classicFile, options: { language: 'de', adminPassword: PASSWORD, includeMedia: true, resumeCategory: true, resolveArd: true }, fetchFn: ardFetch, now: NOW })
+    const { manifest, db, names, entries } = await readOutput(out.result)
+
+    assert.deepEqual(manifest, { format: 2, created_at: '2026-12-13T10:00:00Z', version: '1.1.0', includes_media: true, sections: ['database', 'artwork', 'media'] })
+    assert.equal(names[0], 'manifest.json')
+    assert.equal(names[1], 'database/mupibox.db')
+    for (const n of names) assert.ok(!classifyEntryName(n).error, n)
+    assert.ok(names.includes('media/audiobook/Benjamin Blümchen/Folge 1/01 Teil 1.mp3'))
+    assert.ok(names.includes('media/music/lose.mp3'))
+    assert.ok(!names.some((n) => n.includes('.DS_Store') || n.includes('NAS/')))
+    const media = entries.find((e) => e.filename.endsWith('01 Teil 1.mp3'))
+    assert.equal(media.compressionMethod, 0)
+
+    // settings
+    const settings = Object.fromEntries(rows(db, 'SELECT key, value FROM settings').map((r) => [r.key, r.value]))
+    assert.deepEqual(JSON.parse(settings['box.settings']), { language: 'de', admin_language: 'de' })
+    assert.match(settings['admin.password_hash'], /^pbkdf2-sha256\$210000\$/)
+    assert.equal(settings['box.id'], undefined)
+
+    // categories
+    const categories = rows(db, "SELECT id, sort_mode FROM navigation_nodes WHERE node_type='category' ORDER BY sort_order")
+    assert.deepEqual(categories.map((c) => labelOf(db, c.id)), ['Hörspiele', 'Musik', 'Sonstiges', 'Weiterhören'])
+
+    const row = (provider, label) => rows(db, 'SELECT n.* FROM navigation_nodes n JOIN navigation_labels l ON l.node_id=n.id WHERE n.provider=? AND l.label=?', [provider, label])[0]
+    // Spotify albums and artist of one Classic tile: one row with three items, shown as a collection
+    const drei = row('spotify', 'Die drei ???')
+    assert.equal(drei.collection, 1)
+    assert.deepEqual(rows(db, 'SELECT provider_type FROM spotify_content_items WHERE row_id=? ORDER BY sort_order', [drei.id]).map((r) => r.provider_type), ['album', 'album', 'artist'])
+    // playlists: a row each, grouped by a mixed collection named after the tile
+    const kinder = row('mixed-collection', 'Kinderlieder')
+    assert.equal(kinder.source_type, 'rows')
+    assert.equal(kinder.collection, 1)
+    assert.equal(JSON.parse(kinder.source_ref).length, 2)
+    // local folders
+    const benjamin = row('mixed-collection', 'Benjamin Blümchen')
+    const members = JSON.parse(benjamin.source_ref).map((id) => rows(db, 'SELECT provider, source_ref, collection FROM navigation_nodes WHERE id=?', [id])[0])
+    assert.deepEqual(members.map((m) => m.provider).sort(), ['local-library', 'spotify'])
+    assert.equal(members.find((m) => m.provider === 'local-library').source_ref, 'audiobook/Benjamin Blümchen')
+    assert.equal(row('local-library', 'Rolf Zuckowski').collection, 1)
+    assert.equal(row('local-library', 'Einzelalbum').collection, 0)
+    // radio: two stations in one row, own cover in the artwork cache
+    const radio = row('radio', 'Radio')
+    const stations = rows(db, 'SELECT * FROM radio_stations WHERE row_id=? ORDER BY sort_order', [radio.id])
+    assert.equal(stations.length, 2)
+    assert.match(stations[0].artwork_cache_path, /^[0-9a-f]{32}\.png$/)
+    assert.equal(stations[0].artwork_cache_path, (await shortHash(`radio:${stations[0].id}`)) + '.png')
+    assert.ok(names.includes(`files/artwork/${stations[0].artwork_cache_path}`))
+    assert.equal(stations[1].artwork_url, 'https://example.org/1live.png')
+    // podcasts, ARD, Audible, TIDAL, resume
+    assert.equal(row('podcast', 'Sachgeschichten').source_ref, 'http://example.org/feed.xml')
+    assert.equal(row('ard-sounds', 'Betthupferl').source_ref, 'urn:ard:show:8e6d4d6fa453e7f7')
+    assert.equal(row('audible', 'Ein Buch').source_ref, 'B0CXYZ1234')
+    assert.equal(row('tidal', 'Album').source_type, 'album')
+    assert.equal(row('resume-list', 'Fortsetzen').source_ref, '10')
+
+    // RFID cards
+    const cards = Object.fromEntries(rows(db, 'SELECT tag_uid, target_type, target_id, reader_id FROM rfid_bindings').map((r) => [r.tag_uid, r]))
+    assert.equal(cards['04A1B2C3'].target_type, 'spotify-album')
+    assert.equal(cards['04A1B2C3'].target_id, '4uLU6hMCjMI75M1A2tKUQC')
+    assert.equal(cards['04A1B2C3'].reader_id, null)
+    assert.deepEqual([cards['04A1B2C4'].target_type, cards['04A1B2C4'].target_id], ['local-folder', await shortHash('audiobook/Benjamin Blümchen/Folge 1')])
+    assert.equal(cards['04A1B2C5'].target_type, 'radio-station')
+    assert.equal(cards['04A1B2C5'].target_id, stations[0].id)
+    assert.equal(cards['04A1B2C6'].target_type, 'navigation-row')
+    assert.equal(rows(db, 'SELECT provider_id FROM spotify_content_items WHERE row_id=?', [cards['04A1B2C6'].target_id])[0].provider_id, '37i9dQZF1DX0XUsuxWHRQd')
+    assert.equal(cards['04A1B2C7'].target_type, 'navigation-row')
+    assert.equal(cards['04A1B2C9'].target_type, 'audible-book')
+    assert.equal(cards['04A1B2CA'].target_type, 'spotify-album')
+    assert.equal(cards['04A1B2CC'].target_type, 'navigation-row')
+    assert.equal(cards['04A1B2C8'], undefined) // Spotify show
+    assert.equal(cards['04A1B2CB'], undefined) // TIDAL
+    assert.equal(Object.keys(cards).length, 8)
+    // the card-only album got a media entry
+    assert.ok(row('spotify', 'Karten-Album'))
+
+    const text = out.report.map((r) => r.text).join('\n')
+    for (const word of ['search queries', 'audiobooks are not available', 'Audible series', 'Jellyfin', 'flex tag', 'Box settings of Classic', 'user profile']) assert.ok(text.includes(word), word)
+    db.close()
+
+    if (withGo) {
+      const full = await ngsim(out.result)
+      assert.ok(full.ok, full.output)
+      const contents = await ngsim(out.result, { contentsOnly: true })
+      assert.ok(contents.ok, contents.output)
+    }
+  })
+
+  it('converts a backup shaped like a real Classic 5.x backup', async () => {
+    const out = await convert({ zip, SQL, classicFile: await makeRealShapedZip(), options: { language: 'de', adminPassword: PASSWORD, resumeCategory: true }, now: NOW })
+    const { manifest, db } = await readOutput(out.result)
+    assert.equal(manifest.includes_media, false)
+    const spotifyRows = rows(db, "SELECT n.id, n.collection, n.sort_mode, l.label FROM navigation_nodes n JOIN navigation_labels l ON l.node_id=n.id WHERE n.provider='spotify'")
+    const byLabel = Object.fromEntries(spotifyRows.map((r) => [r.label, r]))
+    assert.equal(byLabel['Serie A'].collection, 1)
+    assert.equal(byLabel['Serie A'].sort_mode, 'alpha_asc')
+    assert.equal(rows(db, 'SELECT count(*) AS n FROM spotify_content_items WHERE row_id=?', [byLabel['Serie A'].id])[0].n, 12)
+    assert.equal(byLabel['Serie C – Folge 1'].collection, 0)
+    assert.ok(byLabel['Spotify artist RRRRRRRRRRRRRRRRRR9999'])
+    assert.ok(byLabel['Lieblingsmusik'] && byLabel['Top 50'])
+    assert.equal(rows(db, "SELECT count(*) AS n FROM navigation_nodes WHERE provider='podcast'")[0].n, 2)
+    assert.equal(rows(db, 'SELECT count(*) AS n FROM spotify_content_items')[0].n, 12 + 5 + 1 + 1 + 2)
+    assert.ok(out.report.some((r) => r.text.includes('appears twice')))
+    assert.ok(out.report.some((r) => r.text.includes('has no name')))
+    db.close()
+    if (withGo) {
+      const r = await ngsim(out.result)
+      assert.ok(r.ok, r.output)
+    }
+  })
+
+  it('reads backups in a folder and plain data.json files', async () => {
+    const nested = await makeClassicZip({ prefix: 'mein-backup/', media: false })
+    const a = await convert({ zip, SQL, classicFile: nested, options: { language: 'en', adminPassword: PASSWORD }, now: NOW })
+    const A = await readOutput(a.result)
+    assert.equal(A.manifest.includes_media, false)
+    assert.deepEqual(A.manifest.sections, ['database', 'artwork'])
+    assert.equal(labelOf(A.db, rows(A.db, "SELECT id FROM navigation_nodes WHERE node_type='category' ORDER BY sort_order")[0].id), 'Audiobooks')
+    // ARD lookup off: skipped
+    assert.ok(a.report.some((r) => r.text.includes('Betthupferl') && r.level === 'skipped'))
+    A.db.close()
+
+    const json = new Blob([JSON.stringify(library)], { type: 'application/json' })
+    const b = await convert({ zip, SQL, classicFile: json, options: { language: 'fr', adminPassword: PASSWORD }, now: NOW })
+    const B = await readOutput(b.result)
+    assert.deepEqual(B.manifest.sections, ['database'])
+    assert.equal(rows(B.db, 'SELECT count(*) AS n FROM rfid_bindings')[0].n, 0)
+    B.db.close()
+    if (withGo) {
+      assert.ok((await ngsim(a.result)).ok)
+      assert.ok((await ngsim(b.result)).ok)
+    }
+  })
+
+  it('merges into an NG backup (append): keeps its settings and cards, reuses categories', async () => {
+    const first = await convert({ zip, SQL, classicFile: await makeClassicZip({ media: false }), options: { language: 'de', adminPassword: PASSWORD }, now: NOW })
+    const before = await readOutput(first.result)
+    const hashBefore = rows(before.db, "SELECT value FROM settings WHERE key='admin.password_hash'")[0].value
+    before.db.close()
+
+    const extra = [
+      { type: 'spotify', category: 'audiobook', artist: 'Neu', title: 'Neues Album', id: '2abcdefghij1234567890Q' },
+      library[0], // already in the NG backup
+    ]
+    const tags = { tags: [{ uid: '04A1B2C3', media: extra[0] }, { uid: '0499', media: extra[0] }] }
+    const second = await convert({ zip, SQL, classicFile: await makeClassicZip({ lib: extra, tags, media: false }), baseFile: first.result, options: { mode: 'append' }, now: new Date(NOW.getTime() + 1000) })
+    const { db, names } = await readOutput(second.result)
+    assert.equal(rows(db, "SELECT value FROM settings WHERE key='admin.password_hash'")[0].value, hashBefore)
+    const audiobookCats = rows(db, "SELECT n.id FROM navigation_nodes n JOIN navigation_labels l ON l.node_id=n.id WHERE n.node_type='category' AND l.label='Hörspiele'")
+    assert.equal(audiobookCats.length, 1)
+    assert.equal(rows(db, "SELECT count(*) AS n FROM spotify_content_items WHERE id='spotify-album-2abcdefghij1234567890Q'")[0].n, 1)
+    assert.equal(rows(db, "SELECT target_id FROM rfid_bindings WHERE tag_uid='04A1B2C3'")[0].target_id, '4uLU6hMCjMI75M1A2tKUQC')
+    assert.equal(rows(db, "SELECT target_id FROM rfid_bindings WHERE tag_uid='0499'")[0].target_id, '2abcdefghij1234567890Q')
+    assert.ok(second.report.some((r) => r.text.includes('already assigned')))
+    assert.ok(second.report.some((r) => r.text.includes('already in the NG backup')))
+    assert.ok(names.some((n) => n.startsWith('files/artwork/')))
+    db.close()
+    if (withGo) assert.ok((await ngsim(second.result)).ok)
+
+    const replaced = await convert({ zip, SQL, classicFile: await makeClassicZip({ lib: extra, tags, media: false }), baseFile: first.result, options: { mode: 'replace' }, now: new Date(NOW.getTime() + 2000) })
+    const R = await readOutput(replaced.result)
+    assert.equal(rows(R.db, "SELECT count(*) AS n FROM navigation_nodes WHERE node_type='row' AND provider='spotify'")[0].n, 2)
+    assert.equal(rows(R.db, "SELECT target_id FROM rfid_bindings WHERE tag_uid='04A1B2C3'")[0].target_id, '2abcdefghij1234567890Q')
+    assert.equal(rows(R.db, "SELECT count(*) AS n FROM rfid_bindings WHERE target_type IN ('navigation-row','radio-station')")[0].n, 0)
+    R.db.close()
+    if (withGo) assert.ok((await ngsim(replaced.result)).ok)
+  })
+
+  it('upgrades an NG backup with an older schema', async () => {
+    const db = new SQL.Database()
+    for (const s of PRELUDE) db.run(s)
+    for (let v = 1; v <= 20; v++) {
+      for (const s of MIGRATIONS[v]) db.run(s)
+      db.run('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', [v, '2026-01-01T00:00:00Z'])
+    }
+    db.run("INSERT INTO settings VALUES('box.settings','{\"language\":\"en\",\"admin_language\":\"en\"}','2026-01-01T00:00:00Z')")
+    db.run("INSERT INTO settings VALUES('admin.password_hash',?,'2026-01-01T00:00:00Z')", [await hashAdminPassword('Passwort1', new Uint8Array(16), 210000)])
+    const w = new zip.ZipWriter(new zip.BlobWriter())
+    await w.add('manifest.json', new zip.TextReader(JSON.stringify({ format: 2, created_at: '2026-01-01T00:00:00Z', version: '1.0.0', includes_media: false, sections: ['database'] })))
+    await w.add('database/mupibox.db', new zip.Uint8ArrayReader(db.export()))
+    await w.add('files/sounds/start.mp3', new zip.Uint8ArrayReader(new Uint8Array(10)))
+    db.close()
+    const base = await w.close()
+    const out = await convert({ zip, SQL, classicFile: await makeClassicZip({ media: false }), baseFile: base, options: {}, now: NOW })
+    const R = await readOutput(out.result)
+    assert.equal(schemaVersion(R.db), NG_SCHEMA_VERSION)
+    assert.equal(R.manifest.version, '1.1.0')
+    assert.deepEqual(R.manifest.sections, ['database', 'sounds', 'artwork'])
+    assert.equal(labelOf(R.db, rows(R.db, "SELECT id FROM navigation_nodes WHERE node_type='category' ORDER BY sort_order")[0].id), 'Audiobooks')
+    R.db.close()
+    if (withGo) {
+      const r = await ngsim(out.result)
+      assert.ok(r.ok, r.output)
+    }
+  })
+
+  it('refuses what it cannot convert', async () => {
+    await assert.rejects(convert({ zip, SQL, classicFile: await makeClassicZip(), options: {} }), /admin password/)
+    await assert.rejects(convert({ zip, SQL, classicFile: await makeClassicZip(), options: { adminPassword: 'abc' } }), /at least 6/)
+    await assert.rejects(convert({ zip, SQL, classicFile: new Blob(['hello']), options: { adminPassword: PASSWORD } }), /neither/)
+    const w = new zip.ZipWriter(new zip.BlobWriter())
+    await w.add('readme.txt', new zip.TextReader('x'))
+    await assert.rejects(convert({ zip, SQL, classicFile: await w.close(), options: { adminPassword: PASSWORD } }), /not a MuPiBox Classic backup/)
+    await assert.rejects(convert({ zip, SQL, classicFile: await makeClassicZip(), baseFile: await makeClassicZip(), options: {} }), /NG backup/)
+  })
+})
+
+describe('restore harness', { skip: !withGo && 'Go is not installed' }, () => {
+  it('rejects broken backups (the harness is not a rubber stamp)', async () => {
+    const good = await convert({ zip, SQL, classicFile: await makeClassicZip({ media: false }), options: { adminPassword: PASSWORD }, now: NOW })
+    const reader = new zip.ZipReader(new zip.BlobReader(good.result))
+    const entries = await reader.getEntries()
+    const copy = async (mutate) => {
+      const w = new zip.ZipWriter(new zip.BlobWriter())
+      for (const e of entries) {
+        const data = await e.getData(new zip.Uint8ArrayWriter())
+        const r = await mutate(e.filename, data)
+        if (r) await w.add(r.name, new zip.Uint8ArrayReader(r.data))
+      }
+      await mutate.extra?.(w)
+      return w.close()
+    }
+    const unexpected = async (name, data) => ({ name, data })
+    unexpected.extra = (w) => w.add('files/artwork/sub/x.png', new zip.Uint8ArrayReader(new Uint8Array(3)))
+    assert.equal((await ngsim(await copy(unexpected))).ok, false)
+
+    const noSettings = await copy(async (name, data) => {
+      if (name !== 'database/mupibox.db') return { name, data }
+      const db = new SQL.Database(data)
+      db.run("DELETE FROM settings WHERE key='box.settings'")
+      const out = db.export()
+      db.close()
+      return { name, data: out }
+    })
+    const r = await ngsim(noSettings)
+    assert.equal(r.ok, false)
+    assert.match(r.output, /no box settings/)
+
+    const badRow = await copy(async (name, data) => {
+      if (name !== 'database/mupibox.db') return { name, data }
+      const db = new SQL.Database(data)
+      db.run("UPDATE navigation_nodes SET source_ref='../etc' WHERE provider='local-library'")
+      const out = db.export()
+      db.close()
+      return { name, data: out }
+    })
+    assert.match((await ngsim(badRow)).output, /below the media root/)
+    await reader.close()
+  })
+})

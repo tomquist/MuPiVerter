@@ -1,0 +1,32 @@
+// Classic keeps ARD Sounds shows as "ard:<numeric id>"; NG wants the show's URN (urn:ard:show:<hex>).
+// The ARD Audiothek GraphQL API answers browsers directly (Access-Control-Allow-Origin: *).
+
+export const ARD_ENDPOINT = 'https://api.ardaudiothek.de/graphql'
+const URN = /^urn:ard:show:[0-9a-f]{8,32}$/
+
+/** @returns Map<numeric id, urn> for the ids the ARD knows */
+export async function resolveArdShows(ids, fetchFn = globalThis.fetch) {
+  const result = new Map()
+  const unique = [...new Set(ids)].filter((id) => /^\d{1,15}$/.test(id))
+  for (let i = 0; i < unique.length; i += 20) {
+    const chunk = unique.slice(i, i + 20)
+    const query = `query { ${chunk.map((id, n) => `s${n}: programSet(id: "${id}") { coreId }`).join(' ')} }`
+    let data
+    try {
+      const response = await fetchFn(ARD_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      data = (await response.json())?.data ?? {}
+    } catch (error) {
+      throw new Error(`ARD Audiothek could not be asked: ${error.message}`)
+    }
+    chunk.forEach((id, n) => {
+      const urn = data[`s${n}`]?.coreId
+      if (typeof urn === 'string' && URN.test(urn)) result.set(id, urn)
+    })
+  }
+  return result
+}

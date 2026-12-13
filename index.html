@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MuPiVerter – MuPiBox Classic → NG backup converter</title>
+  <meta name="description" content="Converts a MuPiBox Classic backup into a MuPiBox NG backup, entirely in your browser.">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f59e0b'/%3E%3Cpath d='M18 24h28M18 32h20M18 40h24' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <script src="vendor/sql.js/sql-wasm.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap header-row">
+      <div>
+        <h1>MuPiVerter</h1>
+        <p class="tagline" data-i18n="tagline">MuPiBox Classic backup → MuPiBox NG backup</p>
+      </div>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-ui-lang="de">DE</button>
+        <button type="button" data-ui-lang="en">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="privacy" data-i18n="privacy">Everything happens in this browser tab. Your backup is not uploaded anywhere.</p>
+
+    <noscript><p class="error">This converter needs JavaScript.</p></noscript>
+    <p id="env-error" class="error" hidden></p>
+
+    <form id="form" autocomplete="off">
+      <section class="card">
+        <h2><span class="step">1</span> <span data-i18n="classic_title">Classic backup</span></h2>
+        <p class="hint" data-i18n="classic_hint">In the Classic web app: Settings › Backup. A full backup also carries your local audio files; a configuration backup only the library. A plain data.json works too.</p>
+        <label class="drop" id="classic-drop">
+          <input type="file" id="classic-file" accept=".zip,.json,application/zip,application/json" required>
+          <span class="drop-text" id="classic-name" data-i18n="choose_file">Choose a file or drop it here</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2><span class="step">2</span> <span data-i18n="target_title">Target</span></h2>
+        <div class="choice">
+          <label><input type="radio" name="target" value="fresh" checked> <span data-i18n="target_fresh">New NG backup</span></label>
+          <p class="hint" data-i18n="target_fresh_hint">For a new box or a box without content yet. Box settings are NG defaults; you choose the language and admin password.</p>
+        </div>
+        <div class="choice">
+          <label><input type="radio" name="target" value="merge"> <span data-i18n="target_merge">Merge into a backup of my NG box (recommended for a box already set up)</span></label>
+          <p class="hint" data-i18n="target_merge_hint">Download a configuration backup in NG first (System &amp; maintenance › Backup and restore). Its settings, password, logins and progress stay; the Classic content and RFID cards are added.</p>
+        </div>
+
+        <div id="fresh-options">
+          <div class="grid">
+            <label class="field">
+              <span data-i18n="language">Box language</span>
+              <select id="language">
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+                <option value="fr">Français</option>
+                <option value="es">Español</option>
+                <option value="it">Italiano</option>
+                <option value="nl">Nederlands</option>
+                <option value="sv">Svenska</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="password">NG admin password</span>
+              <input type="password" id="password" minlength="6" maxlength="128" autocomplete="new-password">
+            </label>
+            <label class="field">
+              <span data-i18n="password_repeat">Repeat password</span>
+              <input type="password" id="password2" minlength="6" maxlength="128" autocomplete="new-password">
+            </label>
+          </div>
+          <p class="hint" data-i18n="password_hint">At least 6 characters with letters and digits. After the restore NG asks for this password.</p>
+        </div>
+
+        <div id="merge-options" hidden>
+          <label class="drop" id="base-drop">
+            <input type="file" id="base-file" accept=".zip,application/zip">
+            <span class="drop-text" id="base-name" data-i18n="choose_ng_file">Choose the NG backup (ZIP)</span>
+          </label>
+          <div class="choice">
+            <label><input type="radio" name="mode" value="append" checked> <span data-i18n="mode_append">Add the Classic content to what is on the NG box</span></label>
+          </div>
+          <div class="choice">
+            <label><input type="radio" name="mode" value="replace"> <span data-i18n="mode_replace">Replace the categories and media of the NG box with the Classic content</span></label>
+          </div>
+          <label class="field narrow">
+            <span data-i18n="password_optional">New admin password (optional)</span>
+            <input type="password" id="password-merge" maxlength="128" autocomplete="new-password">
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="step">3</span> <span data-i18n="options_title">Options</span></h2>
+        <label class="check"><input type="checkbox" id="include-media" checked> <span data-i18n="opt_media">Take over the audio files of a full backup (copied into the NG music folder on restore)</span></label>
+        <label class="check"><input type="checkbox" id="resume-category" checked> <span data-i18n="opt_resume">Add a "Continue listening" category, like the resume tab of Classic</span></label>
+        <label class="check"><input type="checkbox" id="resolve-ard" checked> <span data-i18n="opt_ard">Look up ARD Sounds shows online (sends only the show numbers to api.ardaudiothek.de; NG needs their new ids)</span></label>
+      </section>
+
+      <div class="actions">
+        <button type="submit" id="convert" class="primary" data-i18n="convert">Convert</button>
+      </div>
+    </form>
+
+    <section id="progress" class="card" hidden>
+      <h2 data-i18n="progress_title">Converting …</h2>
+      <p id="progress-text"></p>
+      <progress id="progress-bar" max="1" value="0"></progress>
+    </section>
+
+    <section id="result" class="card" hidden>
+      <h2 data-i18n="result_title">Done</h2>
+      <p id="result-summary"></p>
+      <p><a id="download" class="button primary" download data-i18n="download">Download NG backup</a></p>
+      <p id="saved-note" class="hint" hidden data-i18n="saved_note">The NG backup was saved to the file you chose.</p>
+      <h3 data-i18n="restore_title">Restore it on the NG box</h3>
+      <ol id="restore-steps">
+        <li data-i18n="restore_1">Open the NG admin interface: System &amp; maintenance › Backup and restore.</li>
+        <li data-i18n="restore_2">Choose the converted file under "Select MuPiBox backup".</li>
+        <li id="restore-media-step" data-i18n="restore_3">Tick "Restore included media as well" so the audio files are copied.</li>
+        <li data-i18n="restore_4">Leave "Restore contents only" off: only a full restore takes over the RFID cards. (Contents only keeps the box settings but drops the cards.)</li>
+        <li data-i18n="restore_5">Restore, then sign in with the admin password and sign in again to Spotify, Audible and other services.</li>
+      </ol>
+      <h3 data-i18n="report_title">Conversion report</h3>
+      <div id="report"></div>
+    </section>
+
+    <section class="card about">
+      <h2 data-i18n="about_title">What is converted</h2>
+      <ul>
+        <li data-i18n="about_1">Categories (audio plays, music, other) with one media entry per Classic tile; tiles mixing several sources become NG mixed collections.</li>
+        <li data-i18n="about_2">Local folders, Spotify albums/artists/playlists/shows, web radio (with own covers), podcasts, ARD Sounds shows, Audible books and TIDAL.</li>
+        <li data-i18n="about_3">RFID cards of the Classic NFC reader, where NG can play their target (album, folder, playlist, radio station, podcast, Audible book).</li>
+        <li data-i18n="about_4">Not converted: box/hardware settings, Spotify search queries and audiobooks, Jellyfin, NAS, playback progress and passwords of Classic. The report lists every item that was left out.</li>
+      </ul>
+      <p class="hint"><span data-i18n="about_source">Open source:</span> <a href="https://github.com/tomquist/MuPiVerter">github.com/tomquist/MuPiVerter</a> · <span data-i18n="about_unofficial">Not an official MuPiBox project.</span></p>
+    </section>
+  </main>
+</body>
+</html>

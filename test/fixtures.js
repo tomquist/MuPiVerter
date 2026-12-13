@@ -1,0 +1,120 @@
+// Synthetic MuPiBox Classic backups, laid out as the Classic web app writes them (admin.ts, GET /api/app/backup).
+import { zip } from './env.js'
+
+export const LIBRARY_BEFORE = 'home/dietpi/.mupibox/Sonos-Kids-Controller-master/server/config/data.json'
+export const CONFIG = 'etc/mupibox/mupiboxconfig.json'
+export const NFC = 'home/dietpi/.mupibox/data/extensions/data/nfc/tag-assignments.json'
+export const MEDIA = 'home/dietpi/MuPiBox/media/'
+
+export const library = [
+  { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Folge 1', id: '4uLU6hMCjMI75M1A2tKUQC', cover: 'https://i.scdn.co/image/ab67616d0000b273aaaa' },
+  { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Folge 2', id: '1A2GTWGtFfWp7KSQTwWOyo' },
+  { type: 'spotify', category: 'audiobook', artist: 'Die drei ???', title: 'Alle Folgen', artistid: '3meJIgRw7YleJrmbpbJK6S' },
+  { type: 'spotify', category: 'music', artist: 'Kinderlieder', title: 'Beste Kinderlieder', playlistid: '37i9dQZF1DX0XUsuxWHRQd' },
+  { type: 'spotify', category: 'music', artist: 'Kinderlieder', title: 'Sommerhits', playlistid: '37i9dQZF1DWSqmBTGDYngZ' },
+  { type: 'spotify', category: 'other', artist: 'Wissen', title: 'Podcast-Show', showid: '2mTUnDkuKUkhiueKcVWoP0' },
+  { type: 'spotify', category: 'music', artist: 'Suche', title: 'Suche', query: 'kinderlieder' },
+  { type: 'spotify', category: 'audiobook', artist: 'Hörbuch', title: 'Hörbuch', audiobookid: '7iHfbu1YPACw6oZPAFJtqe' },
+  { type: 'radio', category: 'music', artist: 'Radio', title: 'WDR 2', id: 'http://wdr-wdr2.icecast.wdr.de/wdr/wdr2/live/mp3/128/stream.mp3', cover: 'http://mupibox/cover/wdr2.png' },
+  { type: 'radio', category: 'music', artist: 'Radio', title: '1LIVE', id: 'http://wdr-1live.icecast.wdr.de/live.mp3', cover: 'https://example.org/1live.png' },
+  { type: 'radio', category: 'other', artist: 'Kinderradio', title: 'Radio Teddy', id: 'http://streamtdy.ir-media-tec.com/live/mp3-128/web/play.mp3' },
+  { type: 'rss', category: 'other', artist: 'Podcasts', title: 'Sachgeschichten', id: 'http://example.org/feed.xml' },
+  { type: 'rss', category: 'other', artist: 'Podcasts', title: 'Kakadu', id: 'http://example.org/kakadu.xml' },
+  { type: 'rss', category: 'audiobook', artist: 'ARD', title: 'Betthupferl', id: 'ard:10777871' },
+  { type: 'audible', category: 'audiobook', artist: 'Audible', title: 'Ein Buch', id: 'B0CXYZ1234', audibleKind: 'book' },
+  { type: 'audible', category: 'audiobook', artist: 'Audible', title: 'Eine Reihe', id: 'B0SERIES12', audibleKind: 'series' },
+  { type: 'tidal', category: 'music', artist: 'TIDAL', title: 'Album', id: '123456789', tidalKind: 'album' },
+  { type: 'jellyfin', category: 'music', artist: 'Jelly', title: 'Album', id: 'abc', jellyfinKind: 'album' },
+  { type: 'library', category: 'audiobook', artist: 'Benjamin Blümchen', title: 'Folge 1' },
+  { type: 'library', category: 'music', libraryPath: 'music/Rolf Zuckowski/Weihnachten' },
+  { type: 'spotify', category: 'music', artist: 'Benjamin Blümchen', title: 'Spotify-Folge', id: '0abcdefghij1234567890A', isResume: true },
+  { type: 'spotify', category: 'audiobook', artist: 'Benjamin Blümchen', title: 'Spotify-Folge', id: '7xyzABCDEFGHIJ12345678' },
+]
+
+export const nfc = {
+  format: 'mupibox-nfc-tags',
+  version: 1,
+  flex: '04AABBCC',
+  tags: [
+    { uid: '04:a1:b2:c3', tech: 'ISO14443A', title: 'Folge 1', media: library[0] },
+    { uid: '04a1b2c4', tech: 'ISO14443A', title: 'Benjamin 1', media: { type: 'library', category: 'audiobook', libraryPath: 'audiobook/Benjamin Blümchen/Folge 1' } },
+    { uid: '04-A1-B2-C5', title: 'WDR 2', media: library[8] },
+    { uid: '04A1B2C6', title: 'Kinderlieder', media: library[3] },
+    { uid: '04A1B2C7', title: 'Sachgeschichten', media: library[11] },
+    { uid: '04A1B2C8', title: 'Show', media: library[5] },
+    { uid: '04A1B2C9', title: 'Buch', media: library[14] },
+    { uid: '04A1B2CA', title: 'Nur auf der Karte', media: { type: 'spotify', category: 'music', artist: 'Karte', title: 'Karten-Album', id: '5abcdefghij1234567890Z' } },
+    { uid: '04A1B2CB', title: 'TIDAL', media: library[16] },
+    { uid: '04A1B2CC', title: 'Betthupferl', media: library[13] },
+    { uid: 'xyz', title: 'kaputt', media: library[0] },
+  ],
+}
+
+export const config = { mupibox: { host: 'mupibox', startVolume: 40, maxVolume: 80 }, spotify: { clientId: 'x' } }
+
+export async function makeClassicZip({ lib = library, tags = nfc, media = true, prefix = '' } = {}) {
+  const w = new zip.ZipWriter(new zip.BlobWriter('application/zip'))
+  const add = (name, data) => w.add(prefix + name, typeof data === 'string' ? new zip.TextReader(data) : new zip.Uint8ArrayReader(data))
+  await add(LIBRARY_BEFORE, JSON.stringify(lib))
+  await add(CONFIG, JSON.stringify(config))
+  if (tags) await add(NFC, JSON.stringify(tags))
+  await add(`${MEDIA}cover/wdr2.png`, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]))
+  if (media) {
+    await add(`${MEDIA}audiobook/Benjamin Blümchen/Folge 1/01 Teil 1.mp3`, new Uint8Array(4096).fill(1))
+    await add(`${MEDIA}audiobook/Benjamin Blümchen/Folge 1/cover.jpg`, new Uint8Array(100).fill(2))
+    await add(`${MEDIA}audiobook/Benjamin Blümchen/Folge 2/01.mp3`, new Uint8Array(2048).fill(3))
+    await add(`${MEDIA}music/Rolf Zuckowski/Weihnachten/01.mp3`, new Uint8Array(1024).fill(4))
+    await add(`${MEDIA}music/Einzelalbum/01.mp3`, new Uint8Array(512).fill(5))
+    await add(`${MEDIA}music/Einzelalbum/.DS_Store`, new Uint8Array(8))
+    await add(`${MEDIA}music/lose.mp3`, new Uint8Array(16))
+    await add(`${MEDIA}NAS/x.mp3`, new Uint8Array(16))
+  }
+  await add('home/dietpi/.mupibox/data/users/users.json', '[]')
+  await add('home/dietpi/.mupibox/data/users/anna/config.json', '{}')
+  return w.close()
+}
+
+/** Mock of the ARD Audiothek GraphQL API: knows show 10777871. */
+export async function ardFetch(url, init) {
+  const { query } = JSON.parse(init.body)
+  const data = {}
+  for (const m of query.matchAll(/(s\d+): programSet\(id: "(\d+)"\)/g)) {
+    data[m[1]] = m[2] === '10777871' ? { coreId: 'urn:ard:show:8e6d4d6fa453e7f7' } : null
+  }
+  return { ok: true, status: 200, json: async () => ({ data }) }
+}
+
+/**
+ * A library shaped like a real Classic 5.x backup (a donated full backup, anonymized: made-up names and ids, same
+ * fields and quirks): Spotify series with "sorting", duplicate entries, an artist entry without any name, playlists
+ * and podcasts without a title, empty media folders stored as directory entries.
+ */
+export function realShapedLibrary() {
+  const id = (n) => `${'R'.repeat(22 - String(n).length)}${n}`.slice(-22)
+  const lib = []
+  const add = (m) => lib.push({ index: String(lib.length), shuffle: false, aPartOfAll: false, sorting: 'AlphabeticalAscending', source: 'manual', ...m })
+  for (const [series, count] of [['Serie A', 12], ['Serie B', 5], ['Serie C', 1]]) {
+    for (let i = 1; i <= count; i++) {
+      const sid = id(lib.length + 1000)
+      add({ type: 'spotify', category: 'audiobook', artist: series, title: `${series} – Folge ${i}`, id: sid, spotify_url: `https://open.spotify.com/intl-de/album/${sid}?si=abc`, cover: 'https://i.scdn.co/image/ab67616d00001e02000000', release_date: `2020-01-${String(i).padStart(2, '0')}` })
+    }
+  }
+  lib.push({ ...lib[3], index: String(lib.length) }) // a duplicate, as in the donated backup
+  const art = id(9999)
+  lib.push({ index: String(lib.length), type: 'spotify', category: 'audiobook', spotify_url: `https://open.spotify.com/intl-de/artist/${art}`, artistid: art, source: 'manual' })
+  for (const [name, pid] of [['Lieblingsmusik', id(7001)], ['Top 50', id(7002)]]) {
+    lib.push({ index: String(lib.length), type: 'spotify', category: 'music', artist: name, spotify_url: `https://open.spotify.com/playlist/${pid}?si=x`, playlistid: pid, source: 'manual', sorting: 'AlphabeticalAscending' })
+  }
+  for (const [name, url] of [['Podcast Eins', 'http://feeds.example.org/eins/feed.xml'], ['Podcast Zwei', 'http://feeds.example.org/zwei.xml']]) {
+    lib.push({ index: String(lib.length), type: 'rss', category: 'other', artist: name, id: url, source: 'manual', sorting: 'AlphabeticalAscending' })
+  }
+  return lib
+}
+
+export async function makeRealShapedZip() {
+  const w = new zip.ZipWriter(new zip.BlobWriter('application/zip'))
+  await w.add(CONFIG, new zip.TextReader(JSON.stringify({ mupibox: { host: 'MuPiBox', startVolume: 40, maxVolume: 80 }, spotify: { clientId: 'x', refreshToken: 'y' }, mqtt: {}, telegram: {} })))
+  await w.add(LIBRARY_BEFORE, new zip.TextReader(JSON.stringify(realShapedLibrary())))
+  for (const dir of ['', 'audiobook/', 'cover/', 'music/', 'other/', 'youtube-dl/']) await w.add(`${MEDIA}${dir}`, null, { directory: true })
+  return w.close()
+}

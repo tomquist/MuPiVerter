@@ -1,0 +1,16 @@
+{
+  "name": "mupiverter",
+  "version": "1.0.0",
+  "description": "Converts a MuPiBox Classic backup into a MuPiBox NG backup, entirely in the browser",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "serve": "node tools/serve.js",
+    "convert": "node tools/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
