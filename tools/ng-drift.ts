@@ -147,8 +147,11 @@ async function issues(dirs: string[]) {
   const found = new Map<string, { channels: Set<string>; sections: string[] }>()
   const entry = (version: string) => found.get(version) ?? found.set(version, { channels: new Set(), sections: [] }).get(version)!
   const checked = new Set<string>()
+  // NG version → whether its real-NG tests passed in every channel that ran it
+  const passed = new Map<string, boolean>()
   for (const r of results) {
     checked.add(r.version)
+    passed.set(r.version, (passed.get(r.version) ?? true) && r.outcome === 'success')
     const sections = findingsOf(r)
     if (sections.length) {
       const e = entry(r.version)
@@ -179,6 +182,10 @@ async function issues(dirs: string[]) {
   const bodyOf = (version: string, e: { channels: Set<string>; sections: string[] }) =>
     `${marker(version)}\nThe daily check of MuPiVerter against MuPiBox NG found differences in NG **${version}** ` +
     `(${[...e.channels].join(', ')} channel). The converter is verified against NG ${PINNED.version}.\n\n` +
+    (passed.get(version)
+      ? '**The real-NG tests pass with this release:** converted backups restore, play and their RFID cards work. ' +
+        'Nothing is broken for users yet; the sections below are what to update once this release is the pinned one.\n\n'
+      : '') +
     `${e.sections.join('\n\n')}\n\n---\n_Last checked by ${run} on ${today}. This issue is kept up to date and closed ` +
     'when the drift is gone._'
 
