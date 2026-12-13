@@ -92,6 +92,11 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     keep('full-home.json', (await ng.get('/api/home')).body)
     keep('full-library.json', (await ng.get('/api/library')).body)
 
+    // every converted card points at something NG can play (Audible only once Audible is connected)
+    const bindings = (rfid.body as { bindings: { tag_uid: string; target_type: string; resolvable: boolean }[] }).bindings
+    assert.equal(bindings.length, 8)
+    for (const b of bindings) assert.equal(b.resolvable, b.target_type !== 'audible-book', `card ${b.tag_uid} (${b.target_type})`)
+
     const nav = JSON.stringify(navigation.body)
     for (const label of ['Hörspiele', 'Musik', 'Sonstiges', 'Weiterhören', 'Die drei ???', 'Benjamin Blümchen', 'Kinderlieder']) {
       assert.ok(nav.includes(label), `navigation shows ${label}`)

@@ -22,16 +22,17 @@ The conversion runs entirely in the browser: the backup never leaves your comput
 | NFC reader cards (`tag-assignments.json`) | RFID cards for album, folder, playlist, radio station, podcast, ARD show and Audible book |
 | Audio files of a full backup | `media/…` in the NG backup, copied to `/srv/mupibox/music` on restore |
 | Resume tab | Optional "Continue listening" category with NG's resume list |
+| Start volume and maximum volume | NG's startup and maximum volume (new NG backup only) |
 
 The report lists everything that is left out. That covers Spotify search queries and Spotify audiobooks,
 Jellyfin (its ids belong to the server login), NAS, Audible series, and RFID cards whose target NG cards cannot
-play (Spotify artists and shows, TIDAL). It also covers the box, hardware, parental-control and service
+play (Spotify artists and shows, TIDAL). It also covers the other box, hardware, parental-control and service
 settings, and playback progress, because NG has its own settings model.
 
 ### Two targets
 
-- **New NG backup:** for a new box. The settings are NG defaults with the chosen language and an admin password
-  (stored as NG's PBKDF2 hash). Restore it normally, not "contents only", so that the RFID cards are taken over.
+- **New NG backup:** for a new box. The settings are NG 1.1.0's defaults with the chosen language, the Classic
+  volumes and an admin password (stored as NG's PBKDF2 hash). Restore it normally, not "contents only", so that the RFID cards are taken over.
 - **Merge into a backup of my NG box** (recommended for a box that is already set up). Download a configuration
   backup in NG, then let MuPiVerter add the Classic content (or replace NG's categories and media). Everything
   else in the NG backup is kept: settings, password, service logins, progress, sounds and covers. A full
@@ -46,9 +47,16 @@ The converter:
 - creates the database by replaying NG's migrations statement by statement (sql.js), or upgrades the
   database of an NG backup the same way;
 - writes manifest and sections exactly as NG names and checks them;
-- is tested by `tools/ngsim`, a Go program that replays NG's restore with the libraries NG uses
+- is tested against the **real NG server** on every push: CI downloads the official NG 1.1.0 release (pinned by
+  checksum), starts it with NG's simulated audio backend on an arm64 runner and restores converted backups
+  through NG's admin API: a full restore (then a restart on the restored database), a contents-only restore,
+  a merge into a backup NG made itself, a conversion in each language, and one shaped like a real Classic
+  backup. It reads categories, RFID cards and settings back from NG ([test/ng-real.test.ts](test/ng-real.test.ts)).
+- is also tested offline by `tools/ngsim`, a Go program that replays NG's restore with the libraries NG uses
   (`archive/zip`, `mattn/go-sqlite3`). It covers `planRestore`, `verifyRestoreArchive`,
   `restoreSnapshotTables` in full and contents-only mode, and the box settings, navigation and RFID checks.
+
+What the tests cannot show is playback: whether Spotify, radio or a card actually plays needs a real box.
 
 ## Development
 

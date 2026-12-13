@@ -122,3 +122,7 @@ horizontal, coverflow. The admin UI creates rows with `sort_mode='manual'`, `dis
   item: a Spotify album or playlist, one radio station, an Audible book, a podcast feed, an ARD show, a local
   folder), `spotify-album`, `radio-station`, `audible-book`, `ard-sounds-episode`, `player-action`,
   `reward-daily-time` and `community-app`.
+- A card is resolved when it is placed (`resolveRFIDTarget` → `resolveNavigationRowTarget`): a podcast row becomes
+  a `podcast-feed` target, an ARD Sounds row an `ard-sounds-show` target whose episodes NG fetches and plays.
+  NG's admin interface offers cards for single ARD episodes only, but the player supports whole shows;
+  `GET /api/admin/rfid/bindings` lists such cards as `resolvable`.
