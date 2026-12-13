@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # weekly: NG's test channel and new NG releases show up even without a push
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions:
   contents: read
@@ -26,21 +29,47 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Upload the site
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-pages-artifact@v4
         with:
           path: dist
 
-  # Restores converted backups into the real MuPiBox NG server: the official release binary (arm64 only),
-  # pinned by version and checksum, run with NG's simulated audio backend.
+  # The built site, driven like a user does it, in the three browser engines.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: tools/ngsim/go.sum
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test:browser
+        env:
+          BROWSERS: chromium,firefox,webkit
+          E2E_OUT: ${{ runner.temp }}/browser-backups
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-backups
+          path: ${{ runner.temp }}/browser-backups/*.zip
+
+  # Restores converted backups (from Node and from the browsers) into the real MuPiBox NG server: the official
+  # release binary (arm64 only), run with NG's simulated audio backend. "stable" is the release pinned in
+  # test/ng-release.json and must pass; "test" is NG's current test release, an early warning only.
   ng-real:
-    name: restore into MuPiBox NG ${{ matrix.ng.version }}
+    name: restore into MuPiBox NG (${{ matrix.channel }})
+    needs: browser
     runs-on: ubuntu-24.04-arm
     strategy:
+      fail-fast: false
       matrix:
-        ng:
-          - version: 1.1.0
-            sha256: c2d395efb013ab0de6e3320334d36466e773d9c2457b89392054a71370fa5ad2
+        channel: [stable, test]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,32 +77,69 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Download MuPiBox NG ${{ matrix.ng.version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-backups
+          path: ${{ runner.temp }}/browser-backups
+      - name: Download MuPiBox NG (${{ matrix.channel }})
+        id: ng
         env:
-          VERSION: ${{ matrix.ng.version }}
-          SHA256: ${{ matrix.ng.sha256 }}
+          CHANNEL: ${{ matrix.channel }}
         run: |
-          curl -fsSL --retry 3 -o ng.tgz "https://releases.mupibox.de/releases/$VERSION/mupibox-ng-$VERSION-linux-arm64.tar.gz"
+          if [ "$CHANNEL" = stable ]; then
+            VERSION=$(jq -r .version test/ng-release.json)
+            SHA256=$(jq -r .sha256 test/ng-release.json)
+            URL="https://releases.mupibox.de/releases/$VERSION/mupibox-ng-$VERSION-linux-arm64.tar.gz"
+          else
+            CHANNEL_JSON=$(curl -fsSL --retry 3 "https://releases.mupibox.de/channels/$CHANNEL.json")
+            VERSION=$(jq -r ".channels[\"$CHANNEL\"].version" <<<"$CHANNEL_JSON")
+            SHA256=$(jq -r ".channels[\"$CHANNEL\"].sha256" <<<"$CHANNEL_JSON")
+            URL=$(jq -r ".channels[\"$CHANNEL\"].artifact_url" <<<"$CHANNEL_JSON")
+          fi
+          echo "MuPiBox NG $VERSION from $URL"
+          curl -fsSL --retry 3 -o ng.tgz "$URL"
           echo "$SHA256  ng.tgz" | sha256sum -c
           mkdir -p "$RUNNER_TEMP/ng"
           tar xzf ng.tgz -C "$RUNNER_TEMP/ng" --strip-components=1
           "$RUNNER_TEMP/ng/bin/mupibox" -version
-      - run: node --test test/ng-real.test.ts
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Restore into MuPiBox NG ${{ steps.ng.outputs.version }}
+        id: restore
+        continue-on-error: ${{ matrix.channel != 'stable' }}
+        run: node --test test/ng-real.test.ts
         env:
           NG_DIR: ${{ runner.temp }}/ng
           NG_OUT: ${{ runner.temp }}/ng-out
+          BROWSER_BACKUPS: ${{ runner.temp }}/browser-backups
+      - if: steps.restore.outcome == 'failure' && matrix.channel != 'stable'
+        run: echo "::warning title=MuPiBox NG ${{ steps.ng.outputs.version }} (${{ matrix.channel }})::Converted backups fail with NG's ${{ matrix.channel }} release. Check the job log before NG releases it."
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ng-real-${{ matrix.ng.version }}
+          name: ng-real-${{ matrix.channel }}
           path: ${{ runner.temp }}/ng-out
           if-no-files-found: ignore
 
-  # Publishes the default branch on GitHub Pages (Settings › Pages › Source: GitHub Actions).
+  # Fails when NG's stable channel moved past the pinned release: then the converter needs a look (schema,
+  # default settings, restore rules) and test/ng-release.json a new version.
+  ng-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          PINNED=$(jq -r .version test/ng-release.json)
+          STABLE=$(curl -fsSL --retry 3 https://releases.mupibox.de/channels/stable.json | jq -r .channels.stable.version)
+          echo "pinned $PINNED, NG stable channel $STABLE"
+          if [ "$STABLE" != "$PINNED" ]; then
+            echo "::error title=New MuPiBox NG release::NG $STABLE is out; the converter is verified against $PINNED. Update test/ng-release.json and regenerate src/ng-default-settings.ts (tools/ng-default-settings.ts)."
+            exit 1
+          fi
+
+  # Publishes the default branch on GitHub Pages (Settings › Pages › Source: GitHub Actions),
+  # only when the real NG accepts what the browsers converted.
   deploy:
-    # only a converter that the real NG accepts is published
-    needs: [build, ng-real]
-    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [build, browser, ng-real]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
       pages: write

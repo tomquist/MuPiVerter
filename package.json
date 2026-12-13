@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -p .",
     "test": "node --test \"test/*.test.ts\"",
-    "convert": "node tools/cli.ts"
+    "convert": "node tools/cli.ts",
+    "test:browser": "node --test test/browser.e2e.ts"
   },
   "engines": {
     "node": ">=22.18"
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/sql.js": "1.16.1",
+    "playwright": "1.63.0",
     "typescript": "7.0.2",
     "vite": "8.4.2"
   }

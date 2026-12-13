@@ -164,6 +164,24 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     }
   })
 
+  // The backups the browser test downloaded from the converter page (CI: Chromium, Firefox and WebKit)
+  const browserDir = process.env.BROWSER_BACKUPS ?? ''
+  const browserBackups = browserDir && fs.existsSync(browserDir) ? fs.readdirSync(browserDir).filter((f) => f.endsWith('.zip')).sort() : []
+  it('restores the backups converted in the browsers', { skip: !browserBackups.length && 'BROWSER_BACKUPS holds no backups' }, async () => {
+    const ng = await server('browsers')
+    await ng.setPassword(PASSWORD)
+    for (const name of browserBackups) {
+      await ng.login(PASSWORD)
+      await new Promise((resolve) => setTimeout(resolve, 1100))
+      const restored = await ng.restore(new Blob([fs.readFileSync(path.join(browserDir, name))]))
+      assert.equal(restored.status, 200, `${name}: ${restored.text}\n${ng.log()}`)
+      await ng.login(PASSWORD)
+      const nav = JSON.stringify((await ng.get('/api/admin/navigation')).body)
+      assert.ok(nav.includes(name.endsWith('-replace.zip') ? 'Serie A' : 'Die drei ???'), name)
+      if (name.endsWith('-replace.zip')) assert.ok(!nav.includes('Die drei ???'), `${name}: replace mode removed the old content`)
+    }
+  })
+
   it('restores a backup shaped like a real Classic backup', async () => {
     const ng = await server('real')
     await ng.setPassword('Vorher123')
