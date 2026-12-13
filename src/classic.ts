@@ -8,7 +8,7 @@ const LIBRARY_ENTRIES = [
   'home/dietpi/.mupibox/data/library/data.json',
 ]
 // the resume list ("Weiterhören"): in a backup of a box with users in the folder of the user in place (USERS_DIR), in
-// one without since the box puts it in (before: not at all; a hand-made ZIP may hold it)
+// one without under its own name since Classic 5.1.8 (MuPiBox#225; before: not at all, a hand-made ZIP may hold it)
 const RESUME_ENTRIES = [
   'home/dietpi/.mupibox/data/library/resume.json',
   'home/dietpi/.mupibox/Sonos-Kids-Controller-master/server/config/resume.json',

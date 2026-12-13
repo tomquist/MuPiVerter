@@ -194,7 +194,7 @@ export async function convert({
         })
       }
       if (resumeList === null && classic.media.length) {
-        plan.report.info('The Classic backup holds no resume list (resume.json), so where local albums stopped is not taken over. Give the resume.json of the box as well to take it over.')
+        plan.report.info('The Classic backup holds no resume list (resume.json), so where local albums stopped is not taken over. Backups of Classic 5.1.8 and newer hold it; for an older box give its resume.json as well.')
       }
     }
 

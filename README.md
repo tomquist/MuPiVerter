@@ -53,9 +53,8 @@ positions per Spotify account, which the Classic backup does not name; Classic k
 ### Play positions
 
 Classic keeps where each album stopped in its resume list, `/home/dietpi/.mupibox/data/library/resume.json`.
-A Classic box with several users has it in its backup already. A box with one user leaves it out (the branch
-[`resume-in-backup`](https://github.com/tomquist/MuPiBox/tree/resume-in-backup) of MuPiBox puts it in). Without
-it in the backup, copy the file off the box (for example `scp dietpi@mupibox:/home/dietpi/.mupibox/data/library/resume.json .`)
+Backups of Classic 5.1.8 and newer hold it ([MuPiBox#225](https://github.com/splitti/MuPiBox/pull/225)), and so do
+those of older boxes with several users. Older boxes with one user leave it out. Without it in the backup, copy the file off the box (for example `scp dietpi@mupibox:/home/dietpi/.mupibox/data/library/resume.json .`)
 and give it to MuPiVerter as well: on the web page under the Classic backup, on the command line with
 `--resume-list`.
 

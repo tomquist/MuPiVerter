@@ -12,7 +12,7 @@ box without the leading `/`:
 | `home/dietpi/.mupibox/data/extensions/data/nfc/tag-assignments.json` | NFC reader cards |
 | `home/dietpi/.mupibox/data/extensions/settings/*.json` | extension settings |
 | `home/dietpi/.mupibox/data/users/…` | the user profiles (5.1+, with users switched on): `users.json` names the user in place (`current`); that user's own files other than the library, `resume.json` among them, lie in `users/<current>/library/` |
-| `home/dietpi/.mupibox/data/library/resume.json` | the resume list, on a box without users; only with the MuPiBox branch [`resume-in-backup`](https://github.com/tomquist/MuPiBox/tree/resume-in-backup) (Classic leaves it out otherwise) |
+| `home/dietpi/.mupibox/data/library/resume.json` | the resume list, on a box without users; since Classic 5.1.8 ([MuPiBox#225](https://github.com/splitti/MuPiBox/pull/225)), before it was left out |
 | `home/dietpi/MuPiBox/themes/custom-bg.jpg`, `…/sysmedia/images/bootscreen-custom/*`, `…/data/photos/…` | theme, boot images, photos |
 
 Older backups may also contain directory entries (for example an empty `media/youtube-dl/`) and names without the

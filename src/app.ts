@@ -21,7 +21,7 @@ const DE: Dictionary = {
   classic_title: 'Classic-Backup',
   classic_hint: 'In der Classic-Web-App: Einstellungen › Backup. Ein Vollbackup enthält auch deine lokalen Audiodateien, ein Konfigurationsbackup nur die Bibliothek. Eine einzelne data.json geht auch.',
   choose_file: 'Datei auswählen oder hierher ziehen',
-  resume_hint: 'Optional, für die Wiedergabepositionen: die Weiterhören-Liste der Box (resume.json in /home/dietpi/.mupibox/data/library/). Backups von Boxen mit mehreren Benutzern enthalten sie schon.',
+  resume_hint: 'Optional, für die Wiedergabepositionen: die Weiterhören-Liste der Box (resume.json in /home/dietpi/.mupibox/data/library/). Backups ab Classic 5.1.8 enthalten sie schon.',
   choose_resume_file: 'resume.json auswählen (optional)',
   target_title: 'Ziel',
   target_fresh: 'Neues NG-Backup',
