@@ -149,6 +149,8 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
       const out = await convert({ SQL, classicFile, options: { language, adminPassword: PASSWORD }, now: NOW })
       assert.ok(out.result)
       await ng.login(PASSWORD)
+      // NG names its safety backup by the second: one restore per second
+      await new Promise((resolve) => setTimeout(resolve, 1100))
       const restored = await ng.restore(out.result)
       assert.equal(restored.status, 200, `${language}: ${restored.text}\n${ng.log()}`)
       await ng.login(PASSWORD)
