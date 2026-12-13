@@ -126,3 +126,12 @@ horizontal, coverflow. The admin UI creates rows with `sort_mode='manual'`, `dis
   a `podcast-feed` target, an ARD Sounds row an `ard-sounds-show` target whose episodes NG fetches and plays.
   NG's admin interface offers cards for single ARD episodes only, but the player supports whole shows;
   `GET /api/admin/rfid/bindings` lists such cards as `resolvable`.
+- Verified against the running NG 1.1.0 (CI scans every converted card): local-folder, radio-station and podcast
+  row cards start playback; Spotify album and playlist, Audible and ARD show cards reach their provider.
+- Readers: a USB keyboard-wedge reader (`hid-keyboard-wedge`) must be a `/dev/input/eventN` device and is
+  connected with `POST /api/admin/rfid/reader {"reader_type","device_path"}` (Settings → Hardware → RFID);
+  NG reads Linux `input_event` records from it, the UID in hex followed by Enter. Other readers are PN532
+  (SPI, UART, GPIO UART) and RC522 (SPI). Cards play with `rfid.enabled` false; a box restored from a
+  conversion has no reader selected.
+- NG refuses podcast feeds on loopback addresses (seen at runtime). The binary has the same kind of rule for
+  private, link-local and unspecified addresses, so tests serve feeds from a TEST-NET address.
