@@ -94,7 +94,7 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
         run: |
           if [ "$CHANNEL" = stable ] || [ "$CHANNEL" = previous ]; then
-            PIN=$([ "$CHANNEL" = stable ] && echo . || echo .previous)
+            PIN=$([ "$CHANNEL" = stable ] && echo '' || echo .previous)
             VERSION=$(jq -r "$PIN.version" test/ng-release.json)
             SHA256=$(jq -r "$PIN.sha256" test/ng-release.json)
             URL="https://releases.mupibox.de/releases/$VERSION/mupibox-ng-$VERSION-linux-arm64.tar.gz"
