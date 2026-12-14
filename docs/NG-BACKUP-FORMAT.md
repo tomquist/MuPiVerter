@@ -109,7 +109,9 @@ horizontal, coverflow. The admin UI creates rows with `sort_mode='manual'`, `dis
 - **Spotify item** id: `spotify-<type>-<id>`, unique across the box. `provider_uri` is `spotify:<type>:<id>`,
   and `playback_sort` is `spotify`.
 - **Radio station** id: UUIDv4. Own artwork is stored in the artwork section as
-  `hex(sha256("radio:<station id>")[:16]) + ext` and named in `artwork_cache_path`.
+  `hex(sha256("radio:<station id>")[:16]) + ext`; `artwork_cache_path` holds the path NG serves it
+  at, `/api/artwork/<file>` (the UI loads the cover from that value as it stands, so a bare file
+  name shows no cover). The file name must match `^[0-9a-f]{32}\.(jpg|png|webp|gif)$`.
 - **Local folder** id (RFID): hex of the first 16 bytes of SHA-256 of the folder path relative to the music root.
 - **Local track** id: the same of the file path relative to the music root (`audiobook/A/B/02.mp3`).
 

@@ -419,6 +419,7 @@ var (
 	hex32        = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	uuid4        = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	spotifyID    = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+	artworkFile  = regexp.MustCompile(`^[0-9a-f]{32}\.(jpg|png|webp|gif)$`)
 )
 
 var providerTypes = map[string][]string{
@@ -503,8 +504,13 @@ func checkContent(db *sql.DB, files map[string]*zip.File, contentsOnly bool) {
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 			fail("radio station %s: stream URL %q", id, url)
 		}
-		if art != "" && files["files/artwork/"+art] == nil {
-			fail("radio station %s: artwork %s is not in the backup", id, art)
+		if art != "" {
+			name, ok := strings.CutPrefix(art, "/api/artwork/")
+			if !ok || !artworkFile.MatchString(name) {
+				fail("radio station %s: artwork path %q is not /api/artwork/<file>", id, art)
+			} else if files["files/artwork/"+name] == nil {
+				fail("radio station %s: artwork %s is not in the backup", id, name)
+			}
 		}
 		radioByRow[row]++
 		stations[id] = true

@@ -180,9 +180,9 @@ describe('conversion', () => {
     const radio = row('radio', 'Radio')
     const stations = rows(db, 'SELECT * FROM radio_stations WHERE row_id=? ORDER BY sort_order', [radio.id])
     assert.equal(stations.length, 2)
-    assert.match(stations[0].artwork_cache_path, /^[0-9a-f]{32}\.png$/)
-    assert.equal(stations[0].artwork_cache_path, (await shortHash(`radio:${stations[0].id}`)) + '.png')
-    assert.ok(names.includes(`files/artwork/${stations[0].artwork_cache_path}`))
+    const cover = (await shortHash(`radio:${stations[0].id}`)) + '.png'
+    assert.equal(stations[0].artwork_cache_path, `/api/artwork/${cover}`)
+    assert.ok(names.includes(`files/artwork/${cover}`))
     assert.equal(stations[1].artwork_url, 'https://example.org/1live.png')
     // podcasts, ARD, Audible, TIDAL, resume
     assert.equal(row('podcast', 'Sachgeschichten').source_ref, 'http://example.org/feed.xml')

@@ -172,7 +172,18 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     assert.equal(restoredSettings.language, 'de')
     assert.equal(restoredSettings.audio.startup_volume, 40)
     assert.equal(restoredSettings.audio.max_volume, 80)
-    keep('full-home.json', (await ng.get('/api/home')).body)
+    const home = (await ng.get('/api/home')).body
+    keep('full-home.json', home)
+    // the converted covers load the way the UI loads them: the cover value as it stands, relative to the box
+    const covers = new Set<string>()
+    const collect = (o: unknown): void => {
+      if (Array.isArray(o)) o.forEach(collect)
+      else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) k === 'cover' && typeof v === 'string' ? covers.add(v) : collect(v)
+    }
+    collect(home)
+    const served = [...covers].filter((c) => !/^https?:/.test(c))
+    assert.ok(served.some((c) => c.startsWith('/api/artwork/')), `a radio cover from the artwork cache: ${[...covers].join(', ')}`)
+    for (const c of served) assert.equal((await ng.request('GET', c)).status, 200, `cover ${c} loads`)
     keep('full-library.json', (await ng.get('/api/library')).body)
 
     // every converted card points at something NG can play (Audible only once Audible is connected)

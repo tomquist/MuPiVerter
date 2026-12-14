@@ -591,7 +591,8 @@ export async function buildPlan(classic: ClassicBackup, options: PlanOptions): P
         const ext = own ? extname(own.name) : ''
         if (own && ARTWORK_EXTENSIONS.has(ext)) {
           const file = (await shortHash(`radio:${station.id}`)) + (ext === '.jpeg' ? '.jpg' : ext)
-          station.artwork_cache_path = file
+          // NG keeps the served path, not the file name: the UI loads the cover from it as it stands
+          station.artwork_cache_path = `/api/artwork/${file}`
           if (!artworkNames.has(file)) {
             artworkNames.add(file)
             artwork.push({ name: file, entry: own.entry })
