@@ -114,6 +114,25 @@ describe('play positions of the resume list', () => {
     assert.ok(texts.some((t) => /^skipped: Play position of "Fehlt" .*no audio files/.test(t)))
   })
 
+  it('keeps positions where NG 1.1.1 goes on in a folder: at least 5 s into a later track, over 3 s before its end', async () => {
+    const at = Date.parse('2026-12-01T18:00:00Z')
+    const entry = (track: number, percent: number, title: string, minutes: number) => ({
+      type: 'library', category: 'audiobook', artist: 'Hörbuch', title, resumelocalcurrentTracknr: track, resumelocalprogressTime: percent, isResume: true, lastPlayedAt: at + minutes * 60000,
+    })
+    const copy = (folder: string) => resumeMedia().map(([name, data]): [string, Uint8Array] => [name.replace('/Buch/', `/${folder}/`), data])
+    const media = [...resumeMedia(), ...copy('Zwei'), ...copy('Drei')]
+    // Classic order 01 (6 s), 02 (10 s), 10 (4 s)
+    const list = [entry(2, 1, 'Buch', 3), entry(2, 95, 'Zwei', 2), entry(3, 0, 'Drei', 1)]
+    const out = await convert({ SQL, classicFile: await makeClassicZip({ resume: list, extraMedia: media }), options: fresh, now: NOW })
+    const progress = rows(await database(out.result), 'SELECT subtitle, title, position_ms, duration_ms FROM playback_progress ORDER BY updated_at DESC')
+    const [buch, zwei, drei] = progress as [DbRow, DbRow, DbRow]
+    assert.deepEqual([buch.subtitle, buch.title, buch.position_ms], ['Buch', '02', 5000], '1 % of 10 s is raised to 5 s')
+    assert.equal(zwei.title, '02')
+    assert.equal(zwei.position_ms, Number(zwei.duration_ms) - 3001, '95 % stays over 3 s before the end')
+    // 0 % of a later track: its length is not read, NG goes on 5 s into it
+    assert.deepEqual([drei.title, drei.position_ms, drei.duration_ms], ['10', 5000, 0])
+  })
+
   it('reads resume.json from the folder of the user in place, or given apart', async () => {
     const users = JSON.stringify({ version: 1, current: 'main', users: [{ id: 'main' }, { id: 'anna' }] })
     const fromUser = await makeClassicZip({ resume: resumeList.slice(0, 1), resumeEntry: 'home/dietpi/.mupibox/data/users/main/library/resume.json', extraMedia: resumeMedia(), users })

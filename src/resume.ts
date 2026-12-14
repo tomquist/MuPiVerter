@@ -30,6 +30,10 @@ const CLASSIC_AUDIO = /\.(mp3|flac|wav|wma|ogg|opus|m4a)$/i
 // what NG plays from a folder
 const NG_AUDIO = new Set(['.mp3', '.flac', '.ogg', '.opus', '.wav', '.m4a', '.m4b', '.aac'])
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
+/** NG 1.1.1 goes on in a folder from a position of at least this (store.go, LatestUnfinishedProgressInContext) … */
+const RESUME_MIN_MS = 5000
+/** … that is more than this before the end of its track. */
+const RESUME_END_MS = 3000
 const MAX_TEXT_BYTES = 512
 
 /** Whether a Classic medium is an entry of the resume list (resume.json, or data.json of old versions). */
@@ -204,11 +208,14 @@ export async function planProgress(list: JsonObject[], report: Report, options: 
     const ngList = files.filter((f) => NG_AUDIO.has(extname(f.path))).sort((a, b) => byName(nameOf(a), nameOf(b)))
     const seconds = c.percent > 0 ? await duration(file) : null
     const durationMs = seconds ? Math.round(seconds * 1000) : 0
-    // NG lists a position only when it is past the start: a track with no known length starts from its beginning
+    // NG lists a position only when it is past the start (> 0). NG 1.1.1 also goes on in a folder played on its own,
+    // from the newest position of at least 5 s that is more than 3 s before the end of its track; below that it starts
+    // the folder from its first track. So a position in a later track is at least 5 s (Classic's own start of that track).
     let position = durationMs ? Math.round((durationMs * c.percent) / 100) : 0
-    if (durationMs) position = Math.min(position, Math.max(1, durationMs - 1000))
+    if (c.track > 1) position = Math.max(position, RESUME_MIN_MS)
+    if (durationMs) position = Math.min(position, durationMs - RESUME_END_MS - 1)
     position = Math.max(1, position)
-    if (c.percent > 0 && !durationMs) report.info(`Play position of "${name}": the length of ${nameOf(file)} is not known, NG goes on at the start of this track.`)
+    if (c.percent > 0 && !durationMs) report.info(`Play position of "${name}": the length of ${nameOf(file)} is not known, NG goes on near the start of this track.`)
     const folderPath = file.path.slice(0, file.path.lastIndexOf('/'))
     const folderName = folderPath.split('/').pop() ?? folderPath
     rows.push({
@@ -229,8 +236,8 @@ export async function planProgress(list: JsonObject[], report: Report, options: 
   if (rows.length) {
     report.info(
       options.resumeRow
-        ? `${rows.length} play position(s) of local folders were taken over from the Classic resume list; NG goes on there from the row "${options.resumeRow}".`
-        : `${rows.length} play position(s) of local folders were taken over from the Classic resume list. NG goes on there only from a resume row (option "Continue listening"); a folder played on its own starts from the beginning.`,
+        ? `${rows.length} play position(s) of local folders were taken over from the Classic resume list; NG goes on there from the row "${options.resumeRow}" and, from NG 1.1.1 on, also when the folder is played.`
+        : `${rows.length} play position(s) of local folders were taken over from the Classic resume list. NG 1.1.1 and newer also go on there when the folder is played; NG 1.1.0 only from a resume row (option "Continue listening").`,
     )
   }
   return rows

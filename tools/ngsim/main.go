@@ -29,14 +29,17 @@ import (
 type section struct {
 	name, prefix string
 	flat, media  bool
+	keep         func(string) bool // names NG restores in a flat section; others make it refuse the backup
 }
 
+var stateFiles = map[string]bool{"custom-splash.jpg": true, "splash-designer.json": true, "splash-designer-background.jpg": true, "app-background-custom.jpg": true, "app-icon.png": true}
+
 var sections = []section{
-	{"state", "files/state/", true, false},
-	{"sounds", "files/sounds/", true, false},
-	{"artwork", "files/artwork/", true, false},
-	{"media", "media/", false, true},
-	{"offline_podcasts", "files/offline-podcasts/", true, true},
+	{"state", "files/state/", true, false, func(n string) bool { return stateFiles[n] }},
+	{"sounds", "files/sounds/", true, false, func(n string) bool { return strings.HasPrefix(n, "custom_") }},
+	{"artwork", "files/artwork/", true, false, func(n string) bool { return !strings.HasPrefix(n, ".") && !strings.Contains(n, ".tmp-") }},
+	{"media", "media/", false, true, nil},
+	{"offline_podcasts", "files/offline-podcasts/", true, true, func(n string) bool { return !strings.HasPrefix(n, ".") && !strings.HasSuffix(n, ".part") }},
 }
 
 type restoreTable struct {
@@ -98,7 +101,7 @@ func must(err error, what string) {
 	}
 }
 
-// The JSON sections of NG 1.1.0's store.BoxSettings.
+// The JSON sections of store.BoxSettings (NG 1.1.0 and 1.1.1).
 var boxSettingsSections = []string{"language", "admin_language", "tts", "power", "audio", "output", "display", "illumination",
 	"content_display", "wifi", "bluetooth", "providers", "parental_control", "services", "samba", "mupihat", "onoff_shim",
 	"power_button", "system", "rfid", "buttons", "rotary", "fan", "smart_home", "remote_access", "theme", "custom_theme",
@@ -138,7 +141,7 @@ func main() {
 			man = &m
 			continue
 		}
-		if path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") && strings.Contains("/"+name+"/", "/../") {
+		if path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.ContainsRune(name, 0) || strings.Contains(name, "..") && strings.Contains("/"+name+"/", "/../") {
 			fail("backup contains an invalid path %q", name)
 			continue
 		}
@@ -157,13 +160,14 @@ func main() {
 		for _, s := range sections {
 			if strings.HasPrefix(name, s.prefix) {
 				rel := strings.TrimPrefix(name, s.prefix)
-				if rel != "" && !(s.flat && strings.Contains(rel, "/")) {
+				if rel != "" && !(s.flat && (strings.Contains(rel, "/") || (s.keep != nil && !s.keep(rel)))) {
 					ok = true
 				}
 				break
 			}
 		}
 		if !ok {
+			// NG itself leaves names outside its sections out; the converter must not write any, so this is stricter
 			fail("backup contains an unexpected file %s", name)
 			continue
 		}
@@ -413,7 +417,7 @@ func tableColumns(db *sql.DB, schema, table string) ([]string, error) {
 
 var (
 	validID      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	ardURN       = regexp.MustCompile(`^urn:ard:show:[0-9a-f]{8,32}$`)
+	ardURN       = regexp.MustCompile(`^urn:ard:show:[0-9a-f]{16}$`)
 	tidalID      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,120}$`)
 	tidalNumeric = regexp.MustCompile(`^[0-9]{1,15}$`)
 	hex32        = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -498,8 +502,8 @@ func checkContent(db *sql.DB, files map[string]*zip.File, contentsOnly bool) {
 		if n := nodes[row]; n == nil || n.provider != "radio" {
 			fail("radio station %s: row %s is not a radio media row", id, row)
 		}
-		if !uuid4.MatchString(id) {
-			fail("radio station id %s is not a UUIDv4", id)
+		if !uuid4.MatchString(strings.TrimPrefix(id, "radio-")) {
+			fail("radio station id %s is not radio-<UUIDv4>", id)
 		}
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 			fail("radio station %s: stream URL %q", id, url)
@@ -634,7 +638,7 @@ func checkContent(db *sql.DB, files map[string]*zip.File, contentsOnly bool) {
 		if _, err := time.Parse(time.RFC3339Nano, updated); err != nil {
 			fail("rfid %s: updated_at %q: %v", id, updated, err)
 		}
-		if !regexp.MustCompile(`^[0-9A-F]+$`).MatchString(uid) || uids[uid] {
+		if !regexp.MustCompile(`^[0-9A-F]{1,40}$`).MatchString(uid) || uids[uid] {
 			fail("rfid %s: tag uid %q", id, uid)
 		}
 		uids[uid] = true

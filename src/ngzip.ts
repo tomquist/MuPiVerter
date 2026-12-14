@@ -11,14 +11,19 @@ export interface Section {
   flat: boolean
   /** restored only with "restore media" */
   media: boolean
+  /** the names NG restores in a flat section; any other name makes it refuse the backup */
+  keep?: (name: string) => boolean
 }
 
+const STATE_FILES = new Set(['custom-splash.jpg', 'splash-designer.json', 'splash-designer-background.jpg', 'app-background-custom.jpg', 'app-icon.png'])
+
 export const SECTIONS: readonly Section[] = [
-  { name: 'state', prefix: 'files/state/', flat: true, media: false },
-  { name: 'sounds', prefix: 'files/sounds/', flat: true, media: false },
-  { name: 'artwork', prefix: 'files/artwork/', flat: true, media: false },
+  // as NG's backupSections (internal/server/maintenance.go)
+  { name: 'state', prefix: 'files/state/', flat: true, media: false, keep: (n) => STATE_FILES.has(n) },
+  { name: 'sounds', prefix: 'files/sounds/', flat: true, media: false, keep: (n) => n.startsWith('custom_') },
+  { name: 'artwork', prefix: 'files/artwork/', flat: true, media: false, keep: (n) => !n.startsWith('.') && !n.includes('.tmp-') },
   { name: 'media', prefix: 'media/', flat: false, media: true },
-  { name: 'offline_podcasts', prefix: 'files/offline-podcasts/', flat: true, media: true },
+  { name: 'offline_podcasts', prefix: 'files/offline-podcasts/', flat: true, media: true, keep: (n) => !n.startsWith('.') && !n.endsWith('.part') },
 ]
 export const MANIFEST_NAME = 'manifest.json'
 export const DATABASE_NAME = 'database/mupibox.db'
@@ -43,21 +48,23 @@ export type EntryClass =
   | { kind: 'manifest' }
   | { kind: 'database' }
   | { kind: 'section'; section: string; media: boolean }
+  /** outside every section: NG leaves it out without an error */
+  | { kind: 'ignored' }
   | { kind: 'error'; error: string }
 
 export function classifyEntryName(name: string): EntryClass {
   if (name === MANIFEST_NAME) return { kind: 'manifest' }
   if (name === DATABASE_NAME) return { kind: 'database' }
-  if (!name || name.includes('\\') || clean(name) !== name || name.split('/').includes('..') || name.startsWith('/')) {
+  if (!name || name.includes('\0') || clean(name) !== name || name.split('/').includes('..') || name.startsWith('/')) {
     return { kind: 'error', error: `backup contains an invalid path ${name}` }
   }
   for (const s of SECTIONS) {
     if (!name.startsWith(s.prefix)) continue
     const rel = name.slice(s.prefix.length)
-    if (!rel || (s.flat && rel.includes('/'))) return { kind: 'error', error: `backup contains an unexpected file ${name}` }
+    if (!rel || (s.flat && (rel.includes('/') || (s.keep && !s.keep(rel))))) return { kind: 'error', error: `backup contains an unexpected file ${name}` }
     return { kind: 'section', section: s.name, media: s.media }
   }
-  return { kind: 'error', error: `backup contains an unexpected file ${name}` }
+  return { kind: 'ignored' }
 }
 
 export function rfc3339(date: Date): string {

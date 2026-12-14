@@ -4,7 +4,8 @@
 import { errorMessage } from './util.ts'
 
 export const ARD_ENDPOINT = 'https://api.ardaudiothek.de/graphql'
-const URN = /^urn:ard:show:[0-9a-f]{8,32}$/
+// NG plays a show only by this exact form (providers/ardsounds, ParseShowReference)
+const URN = /^urn:ard:show:[0-9a-f]{16}$/
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
 

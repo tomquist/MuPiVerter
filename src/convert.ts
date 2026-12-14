@@ -59,6 +59,8 @@ interface NgBackup {
   version: number
   manifest: JsonObject
   files: ArchiveFile[]
+  /** names outside NG's sections, left out as NG's restore does */
+  ignored: string[]
   close: () => Promise<unknown>
 }
 
@@ -74,6 +76,7 @@ async function readBase(SQL: SqlJsStatic, file: Blob): Promise<NgBackup> {
   let manifest: unknown = null
   let dbEntry: FileEntry | null = null
   const files: ArchiveFile[] = []
+  const ignored: string[] = []
   for (const entry of entries) {
     if (entry.directory) continue
     const name = entry.filename
@@ -85,6 +88,8 @@ async function readBase(SQL: SqlJsStatic, file: Blob): Promise<NgBackup> {
       dbEntry = entry
     } else if (c.kind === 'section') {
       files.push({ name, entry, size: entry.uncompressedSize })
+    } else if (c.kind === 'ignored') {
+      ignored.push(name) // NG leaves it out as well
     } else {
       throw new Error(`The NG backup contains a file NG would not restore (${name}). Use a backup downloaded from MuPiBox NG.`)
     }
@@ -95,7 +100,7 @@ async function readBase(SQL: SqlJsStatic, file: Blob): Promise<NgBackup> {
   if (Number(m.format) > 2) throw new Error(`The NG backup has format ${m.format}, newer than this converter knows (2).`)
   const bytes = await dbEntry.getData(new zip.Uint8ArrayWriter())
   const base = openBaseDatabase(SQL, bytes)
-  return { ...base, manifest: m, files, close: () => reader.close().catch(() => undefined) }
+  return { ...base, manifest: m, files, ignored, close: () => reader.close().catch(() => undefined) }
 }
 
 function stamp(date: Date): string {
@@ -193,6 +198,9 @@ export async function convert({
           now,
         })
       }
+      if (base?.ignored.length) {
+        plan.report.skip(`${base.ignored.length} file(s) of the NG backup outside NG's backup sections (such as ${base.ignored[0]}): NG's restore leaves them out as well.`)
+      }
       if (resumeList === null && classic.media.length) {
         plan.report.info('The Classic backup holds no resume list (resume.json), so where local albums stopped is not taken over. Backups of Classic 5.1.8 and newer hold it; for an older box give its resume.json as well.')
       }
@@ -210,8 +218,8 @@ export async function convert({
     const names = new Set([MANIFEST_NAME, DATABASE_NAME])
     const add = (f: ArchiveFile) => {
       const c = classifyEntryName(f.name)
-      if (c.kind === 'error') {
-        plan.report.skip(`${f.name}: ${c.error}.`)
+      if (c.kind !== 'section') {
+        plan.report.skip(`${f.name}: ${c.kind === 'error' ? c.error : 'NG does not restore it'}.`)
         return
       }
       if (names.has(f.name)) {
@@ -225,7 +233,7 @@ export async function convert({
     for (const a of plan.artwork) add({ name: `files/artwork/${a.name}`, entry: a.entry, size: a.entry.uncompressedSize })
     for (const m of plan.media) add({ name: `media/${m.path}`, entry: m.entry, size: m.size })
 
-    // an NG backup of 1.1.0 or newer keeps its version; an older one was upgraded to 1.1.0's schema above
+    // an NG backup of the current schema or newer keeps its version; an older one was upgraded to the current schema above
     const version = base && base.version >= NG_SCHEMA_VERSION && typeof base.manifest.version === 'string' && base.manifest.version ? base.manifest.version : NG_VERSION
     const manifest = makeManifest({ now, version, names: files.map((f) => f.name) })
 

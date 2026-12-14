@@ -92,6 +92,8 @@ export function findingsOf(r: Result): string[] {
     out.push(`### Real-NG tests fail (${r.channel} channel)\n\n${list}\n\nThe converted backups do not restore or play as expected in this NG release. The job log and the \`ng-real-${r.channel}\` artifact (NG's answers and logs) show why.`)
   }
   const d = r.drift
+  // the release before the pinned one: an older schema and other default settings are expected, only failures count
+  if (r.channel === 'previous') return out
   if (!d) {
     if (!out.length) out.push(`### No drift report (${r.channel} channel)\n\nThe tests wrote no drift.json; see the job log.`)
     return out
@@ -100,8 +102,8 @@ export function findingsOf(r: Result): string[] {
     out.push(
       `### Database schema ${d.schema} (converter: ${d.converterSchema})\n\n` +
         'A fresh NG creates another schema version than the converter writes. NG upgrades converted backups when it ' +
-        'restores them, but the converter does not fill what the new migrations add. Read the new migrations out of ' +
-        'the release binary and regenerate `src/ng-schema-data.ts` (see docs/NG-BACKUP-FORMAT.md).',
+        'restores them, but the converter does not fill what the new migrations add. Regenerate `src/ng-schema-data.ts` ' +
+        "from NG's source: `node tools/ng-schema.ts <mupibox-ng checkout> <version>`.",
     )
   }
   if (d.settings.length) {
@@ -172,8 +174,8 @@ async function issues(dirs: string[]) {
     e.channels.add('stable')
     e.sections.unshift(
       `### New stable release\n\nNG's stable channel is at ${stable}; the converter is verified against ${PINNED.version}. ` +
-        'Put the new version and its checksum into `test/ng-release.json`, then fix what the tests and the sections ' +
-        'below report (default settings, schema).',
+        'Put the new version and its checksum into `test/ng-release.json` (the old pin becomes `previous`), then fix ' +
+        'what the tests and the sections below report (default settings, schema).',
     )
   }
 

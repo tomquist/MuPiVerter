@@ -6,7 +6,7 @@ import type { Database, SqlValue } from 'sql.js'
 import { convert } from '../src/convert.ts'
 import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
 import { MIGRATIONS, PRELUDE } from '../src/ng-schema-data.ts'
-import { createDatabase, NG_SCHEMA_VERSION, schemaVersion, tableColumns } from '../src/ng-schema.ts'
+import { createDatabase, NG_SCHEMA_VERSION, NG_VERSION, schemaVersion, tableColumns } from '../src/ng-schema.ts'
 import { classifyEntryName } from '../src/ngzip.ts'
 import { audioSettings, normalizeMedium, normalizeUid } from '../src/plan.ts'
 import type { JsonObject } from '../src/types.ts'
@@ -52,7 +52,7 @@ function rows(db: Database, sql: string, params: SqlValue[] = []): DbRow[] {
 const labelOf = (db: Database, id: string): string | undefined => rows(db, 'SELECT label FROM navigation_labels WHERE node_id=?', [id])[0]?.label
 
 describe('NG schema', () => {
-  it('replays all migrations up to schema 28', () => {
+  it('replays all migrations up to the current schema', () => {
     const db = createDatabase(SQL)
     assert.equal(schemaVersion(db), NG_SCHEMA_VERSION)
     const tables = rows(db, "SELECT name FROM sqlite_master WHERE type='table'").map((r) => r.name)
@@ -122,8 +122,14 @@ describe('helpers', () => {
     assert.equal(classify('files/artwork/abc.png').section, 'artwork')
     assert.ok(classify('files/artwork/x/abc.png').error)
     assert.ok(classify('media/../x').error)
-    assert.ok(classify('other.txt').error)
+    assert.equal(classify('other.txt').kind, 'ignored', 'NG leaves names outside its sections out')
     assert.ok(classify('media//a').error)
+    assert.ok(classify('media/a\0b.mp3').error)
+    assert.equal(classify('files/sounds/custom_ding.mp3').section, 'sounds')
+    assert.ok(classify('files/sounds/ding.mp3').error, 'sounds keep only custom_ names')
+    assert.ok(classify('files/state/notes.txt').error)
+    assert.ok(classify('files/artwork/.hidden.png').error)
+    assert.ok(classify('files/offline-podcasts/ep.mp3.part').error)
   })
 })
 
@@ -133,7 +139,7 @@ describe('conversion', () => {
     const out = await convert({ SQL, classicFile, options: { language: 'de', adminPassword: PASSWORD, includeMedia: true, resumeCategory: true, resolveArd: true }, fetchFn: ardFetch, now: NOW })
     const { manifest, db, names, entries } = await readOutput(out.result)
 
-    assert.deepEqual(manifest, { format: 2, created_at: '2026-12-13T10:00:00Z', version: '1.1.0', includes_media: true, sections: ['database', 'artwork', 'media'] })
+    assert.deepEqual(manifest, { format: 2, created_at: '2026-12-13T10:00:00Z', version: NG_VERSION, includes_media: true, sections: ['database', 'artwork', 'media'] })
     assert.equal(names[0], 'manifest.json')
     assert.equal(names[1], 'database/mupibox.db')
     for (const n of names) assert.ok(!classify(n).error, n)
@@ -192,10 +198,11 @@ describe('conversion', () => {
     assert.equal(row('resume-list', 'Fortsetzen').source_ref, '10')
 
     // RFID cards
-    const cards = Object.fromEntries(rows(db, 'SELECT tag_uid, target_type, target_id, reader_id FROM rfid_bindings').map((r) => [r.tag_uid, r]))
+    const cards = Object.fromEntries(rows(db, 'SELECT id, tag_uid, target_type, target_id, reader_id FROM rfid_bindings').map((r) => [r.tag_uid, r]))
     assert.equal(cards['04A1B2C3'].target_type, 'spotify-album')
     assert.equal(cards['04A1B2C3'].target_id, '4uLU6hMCjMI75M1A2tKUQC')
     assert.equal(cards['04A1B2C3'].reader_id, null)
+    for (const [uid, card] of Object.entries(cards)) assert.equal((card as DbRow).id, `rfid-${uid}`, 'NG names a binding after its card')
     assert.deepEqual([cards['04A1B2C4'].target_type, cards['04A1B2C4'].target_id], ['local-folder', await shortHash('audiobook/Benjamin Blümchen/Folge 1')])
     assert.equal(cards['04A1B2C5'].target_type, 'radio-station')
     assert.equal(cards['04A1B2C5'].target_id, stations[0].id)
@@ -269,6 +276,20 @@ describe('conversion', () => {
     }
   })
 
+  it('names radio stations like NG and splits a collection NG cannot hold', async () => {
+    // every podcast is a row of its own: 90 of them and a radio station under one Classic tile
+    const feeds = Array.from({ length: 90 }, (_, i) => ({ type: 'rss', category: 'music', artist: 'Viele', title: `Feed ${i}`, id: `http://example.org/feed${i}.xml` }))
+    const lib = [...feeds, { type: 'radio', category: 'music', artist: 'Viele', title: 'Sender', id: 'http://example.org/stream.mp3' }]
+    const out = await convert({ SQL, classicFile: new Blob([JSON.stringify(lib)]), options: { language: 'de', adminPassword: PASSWORD }, now: NOW })
+    const R = await readOutput(out.result)
+    assert.equal(rows(R.db, "SELECT count(*) AS n FROM navigation_nodes WHERE provider='mixed-collection'")[0].n, 0)
+    assert.ok(out.report.some((n) => n.level === 'warning' && n.text.startsWith('"Viele" holds too many media for one NG collection (91)')), out.report.map((n) => n.text).join('\n'))
+    assert.equal(rows(R.db, "SELECT count(*) AS n FROM navigation_nodes WHERE provider='podcast'")[0].n, 90)
+    assert.match(String(rows(R.db, 'SELECT id FROM radio_stations')[0].id), /^radio-[0-9a-f]{8}-[0-9a-f]{4}-4/)
+    R.db.close()
+    if (withGo) assert.ok((await ngsim(out.result)).ok)
+  })
+
   it('merges into an NG backup (append): keeps its settings and cards, reuses categories', async () => {
     const first = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), options: { language: 'de', adminPassword: PASSWORD }, now: NOW })
     const before = await readOutput(first.result)
@@ -294,6 +315,16 @@ describe('conversion', () => {
     db.close()
     if (withGo) assert.ok((await ngsim(second.result)).ok)
 
+    // a file outside NG's sections: NG's restore leaves it out, and so does the merge
+    const reader = new zip.ZipReader(new zip.BlobReader(first.result!))
+    const w = new zip.ZipWriter(new zip.BlobWriter())
+    for (const e of await reader.getEntries()) if (!e.directory) await w.add(e.filename, new zip.Uint8ArrayReader(await e.getData(new zip.Uint8ArrayWriter())))
+    await w.add('notes.txt', new zip.TextReader('mine'))
+    await reader.close()
+    const withNotes = await convert({ SQL, classicFile: await makeClassicZip({ lib: extra, media: false }), baseFile: await w.close(), options: { mode: 'append' }, now: new Date(NOW.getTime() + 1500) })
+    assert.ok(withNotes.report.some((r) => r.level === 'skipped' && r.text.startsWith("1 file(s) of the NG backup outside NG's backup sections (such as notes.txt)")))
+    assert.ok(!(await readOutput(withNotes.result)).names.includes('notes.txt'))
+
     const replaced = await convert({ SQL, classicFile: await makeClassicZip({ lib: extra, tags, media: false }), baseFile: first.result, options: { mode: 'replace' }, now: new Date(NOW.getTime() + 2000) })
     const R = await readOutput(replaced.result)
     assert.equal(rows(R.db, "SELECT count(*) AS n FROM navigation_nodes WHERE node_type='row' AND provider='spotify'")[0].n, 2)
@@ -315,13 +346,13 @@ describe('conversion', () => {
     const w = new zip.ZipWriter(new zip.BlobWriter())
     await w.add('manifest.json', new zip.TextReader(JSON.stringify({ format: 2, created_at: '2026-01-01T00:00:00Z', version: '1.0.0', includes_media: false, sections: ['database'] })))
     await w.add('database/mupibox.db', new zip.Uint8ArrayReader(db.export()))
-    await w.add('files/sounds/start.mp3', new zip.Uint8ArrayReader(new Uint8Array(10)))
+    await w.add('files/sounds/custom_start.mp3', new zip.Uint8ArrayReader(new Uint8Array(10)))
     db.close()
     const base = await w.close()
     const out = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), baseFile: base, options: {}, now: NOW })
     const R = await readOutput(out.result)
     assert.equal(schemaVersion(R.db), NG_SCHEMA_VERSION)
-    assert.equal(R.manifest.version, '1.1.0')
+    assert.equal(R.manifest.version, NG_VERSION)
     assert.deepEqual(R.manifest.sections, ['database', 'sounds', 'artwork'])
     assert.equal(labelOf(R.db, rows(R.db, "SELECT id FROM navigation_nodes WHERE node_type='category' ORDER BY sort_order")[0].id), 'Audiobooks')
     R.db.close()

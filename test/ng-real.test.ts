@@ -7,9 +7,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import type { Database } from 'sql.js'
 import { convert, LANGUAGES } from '../src/convert.ts'
 import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
-import { scalar, schemaVersion } from '../src/ng-schema.ts'
+import { shortHash } from '../src/util.ts'
+import { all, createDatabase, scalar, schemaVersion } from '../src/ng-schema.ts'
 import { NG_SCHEMA_VERSION } from '../src/ng-schema-data.ts'
 import { SQL, zip } from './env.ts'
 import { ardFetch, library, makeClassicZip, makeRealShapedZip, mp3, nfc, RESUME_FOLDER, resumeList } from './fixtures.ts'
@@ -140,12 +142,22 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     const { version } = (await ng.get('/api/health')).body as { version: string }
     const db = await backupDatabase(own)
     const schema = schemaVersion(db)
+    // every table, index and column as SQLite stores them, NG's own database against the converter's
+    const layout = (d: Database) => all(d, "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").map((r) => `${r.type} ${r.name}: ${String(r.sql ?? '').replace(/\s+/g, ' ')}`)
+    const ngLayout = layout(db)
+    assert.ok(ngLayout.length > 20, 'NG\'s own database has its tables')
     db.close()
+    const ours = createDatabase(SQL)
+    const converterLayout = layout(ours)
+    ours.close()
+    const tables = [...ngLayout.filter((l) => !converterLayout.includes(l)).map((l) => `NG only: ${l}`), ...converterLayout.filter((l) => !ngLayout.includes(l)).map((l) => `converter only: ${l}`)]
     const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
     const drift = { version, pinned: PINNED.version, schema, converterSchema: NG_SCHEMA_VERSION, settings: settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh) }
     keep('drift.json', drift)
+    keep('schema-diff.json', tables)
     if (version === PINNED.version) {
       assert.equal(schema, NG_SCHEMA_VERSION, 'NG creates another schema than the converter writes')
+      assert.deepEqual(tables, [], 'NG creates other tables or columns than the converter writes')
       assert.deepEqual(drift.settings, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
     }
   })
@@ -351,6 +363,16 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     assert.equal(status.index, 2, JSON.stringify(status.queue))
     assert.equal(status.queue[2].metadata.track_number, 3)
     assert.ok(status.position >= 4.9 && status.position < 9, `position ${status.position}`)
+
+    // NG 1.1.1 and newer also go on when the folder itself is played (NG 1.1.0 starts it from the beginning)
+    const { version } = (await ng.get('/api/health')).body as { version: string }
+    if (version === '1.1.0') return
+    const folder = await ng.request('POST', '/api/content/play', { provider: 'local-library', type: 'local-folder', id: await shortHash(RESUME_FOLDER), name: 'Buch' })
+    assert.equal(folder.status, 200, folder.text)
+    const again = (await ng.get('/api/status')).body
+    keep('resume-folder-status.json', again)
+    assert.equal(again.index, 2, JSON.stringify(again.queue))
+    assert.ok(again.position >= 4.9 && again.position < 9, `position ${again.position}`)
   })
 
   it('restores the contents only', async () => {

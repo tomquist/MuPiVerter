@@ -62,8 +62,10 @@ MuPiVerter takes over the positions of local folders. Classic stores the track n
 it got as a percent; the track is found by Classic's order of the folder's files, and the percent becomes a time
 from the track's length (MP3, FLAC, WAV, M4A/M4B, Ogg Vorbis and Opus are read; for other files NG starts at the
 beginning of the track). That needs the audio files in the backup (a full backup). NG then shows the albums in its
-resume row ("Continue listening" option), and playing one there goes on where Classic stopped. A folder played
-on its own starts from the beginning in NG, even when skipping to the saved track (checked with NG 1.1.0).
+resume row ("Continue listening" option), and playing one there goes on where Classic stopped. NG 1.1.1 and newer
+also go on there when the folder is played on its own; NG 1.1.0 then starts from the beginning. Because NG 1.1.1
+goes on in a folder only from 5 seconds into a track, a position at the very start of a later track is kept at
+5 seconds.
 
 ### The official migration guide
 
@@ -84,7 +86,7 @@ The guide's advice still holds:
 
 ### Two targets
 
-- **New NG backup:** for a new box. The settings are NG 1.1.0's defaults with the chosen language, the Classic
+- **New NG backup:** for a new box. The settings are NG 1.1.1's defaults with the chosen language, the Classic
   volumes and an admin password (stored as NG's PBKDF2 hash). Restore it normally, not "contents only", so that the RFID cards are taken over.
 - **Merge into a backup of my NG box** (recommended for a box that is already set up). Download a configuration
   backup in NG, then let MuPiVerter add the Classic content (or replace NG's categories and media). Everything
@@ -93,8 +95,10 @@ The guide's advice still holds:
 
 ## How valid is the output?
 
-The NG source code is not public. The backup format, restore checks, database schema (all 28 migrations) and
-content rules were read out of the NG 1.1.0 release binary; see [docs/NG-BACKUP-FORMAT.md](docs/NG-BACKUP-FORMAT.md).
+The backup format, restore checks, database schema (all 29 migrations) and content rules come from NG's release
+binary and [source](https://github.com/splitti/MuPiBox-NG) (NG 1.1.1); see
+[docs/NG-BACKUP-FORMAT.md](docs/NG-BACKUP-FORMAT.md). Converted backups work with NG 1.1.1 and with NG 1.1.0, the
+release before it, for boxes that are not updated yet.
 The converter:
 
 - creates the database by replaying NG's migrations statement by statement (sql.js), or upgrades the
@@ -103,7 +107,7 @@ The converter:
 - is tested end to end on every push:
   - the **web page** converts in Chromium, Firefox and WebKit (Playwright, [test/browser.e2e.ts](test/browser.e2e.ts));
   - the **real NG server** restores what the browsers produced, plus more conversions. CI downloads the official
-    NG release (1.1.0, pinned by checksum), starts it with NG's simulated audio backend on an arm64 runner and
+    NG releases (1.1.1 and 1.1.0, pinned by checksum, plus NG's current test release as an early warning), starts it with NG's simulated audio backend on an arm64 runner and
     restores through NG's admin API: a full restore (then a restart on the restored database), a contents-only
     restore, a merge into a backup NG made itself, a conversion in each language, and one shaped like a real
     Classic backup. It reads categories, RFID cards and settings back from NG
@@ -128,7 +132,7 @@ point where NG hands it to the provider.
 To run the real-NG tests on an x64 machine, unpack an NG release and use qemu user emulation:
 
 ```sh
-NG_DIR=path/to/mupibox-ng-1.1.0-linux-arm64 NG_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
+NG_DIR=path/to/mupibox-ng-1.1.1-linux-arm64 NG_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
   node --test test/ng-real.test.ts
 # as root, with an emulated card reader: mkfifo -m 666 /dev/input/event250; NG_CARD_READER=/dev/input/event250 …
 ```
@@ -156,12 +160,13 @@ and [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD-3-Clause).
 | `index.html`, `src/app.ts`, `src/styles.css` | the web page |
 | `src/classic.ts` | reads Classic backups (ZIP or data.json) |
 | `src/plan.ts` | maps the Classic library and NFC cards onto NG's content model |
-| `src/ng-schema*.ts` | NG's migrations (generated from the binary) |
+| `src/ng-schema*.ts` | NG's migrations (generated from NG's source by `tools/ng-schema.ts`) |
 | `src/ngdb.ts` | writes the NG database (fresh or merged) |
 | `src/ngzip.ts` | archive naming rules, manifest, streaming ZIP writer |
 | `src/convert.ts` | the whole conversion |
 | `tools/cli.ts`, `vite.cli.config.ts` | the `mupiverter` command |
 | `tools/ngsim/` | NG restore replay for tests |
+| `tools/ng-schema.ts` | regenerates `src/ng-schema-data.ts` from a checkout of NG's source |
 | `tools/ng-default-settings.ts` | regenerates `src/ng-default-settings.ts` from a fresh NG backup |
 | `tools/ng-drift.ts` | drift report and `ng-drift` issues (CI) |
 | `test/ng-real*.ts`, `test/browser.e2e.ts` | end-to-end tests against the real NG and in browsers |

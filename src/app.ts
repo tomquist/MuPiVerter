@@ -60,6 +60,7 @@ const DE: Dictionary = {
   about_2: 'Lokale Ordner, Spotify-Alben/-Künstler/-Playlists/-Shows, Webradio (mit eigenen Covern), Podcasts, ARD-Sounds-Sendungen, Audible-Hörbücher und TIDAL.',
   about_3: 'RFID-Karten des Classic-NFC-Lesers, soweit NG ihr Ziel abspielen kann (Album, Ordner, Playlist, Radiosender, Podcast, Audible-Hörbuch).',
   about_4: 'Nicht umgewandelt: Box-/Hardware-Einstellungen, Spotify-Suchanfragen und -Hörbücher, Jellyfin, NAS, Spotify- und Podcast-Positionen und Passwörter aus Classic. Das Protokoll nennt jeden ausgelassenen Eintrag.',
+  about_5: 'Für MuPiBox NG 1.1.1; NG 1.1.0 stellt die Backups ebenso wieder her (beides in CI geprüft).',
   about_source: 'Quelloffen:',
   about_unofficial: 'Kein offizielles MuPiBox-Projekt.',
   // messages

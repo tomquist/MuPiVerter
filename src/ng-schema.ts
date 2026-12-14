@@ -59,9 +59,9 @@ export function migrate(db: Database, now = new Date()): number {
     db.run('BEGIN')
     try {
       for (const sql of MIGRATIONS[version] ?? []) {
-        // the two migrations NG runs conditionally
-        if (version === 20 && sql.includes('ADD COLUMN power_state') && hasColumn(db, 'battery_samples', 'power_state')) continue
-        if (version === 27 && sql.includes('ADD COLUMN playback_sort') && hasColumn(db, 'spotify_content_items', 'playback_sort')) continue
+        // NG adds these columns only when they are missing (they came with a development line before)
+        const added = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(sql)
+        if ((version === 20 || version === 27) && added && hasColumn(db, added[1]!, added[2]!)) continue
         db.run(sql)
       }
       db.run('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', [version, rfc3339Nano(now)])

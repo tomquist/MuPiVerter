@@ -38,6 +38,14 @@ describe('ng-drift', () => {
     assert.match(findings[2]!, /Default box settings differ \(1\)[\s\S]*display\.layout_mode/)
   })
 
+  it('reports only failures for the release before the pinned one', () => {
+    const old = { ...drift, version: '1.1.0', schema: 28, converterSchema: 29, settings: ['display.layout_mode: "landscape" → (missing)'] }
+    assert.deepEqual(findingsOf({ channel: 'previous', outcome: 'success', version: '1.1.0', drift: old, failed: [] }), [])
+    const findings = findingsOf({ channel: 'previous', outcome: 'failure', version: '1.1.0', drift: old, failed: ['restores a converted full backup'] })
+    assert.equal(findings.length, 1)
+    assert.match(findings[0]!, /Real-NG tests fail \(previous channel\)/)
+  })
+
   it('reports a job that stopped before writing a drift report', () => {
     const [finding] = findingsOf({ channel: 'test', outcome: 'failure', version: '1.2.0', drift: null, failed: [] })
     assert.match(finding!, /stopped before reporting tests/)

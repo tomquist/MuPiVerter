@@ -1,8 +1,8 @@
 // Writes a conversion plan into an NG database: a fresh one, or the database of an NG backup (merge).
 import type { Database, SqlJsStatic } from 'sql.js'
 import { NG_DEFAULT_BOX_SETTINGS } from './ng-default-settings.ts'
-import { all, createDatabase, migrate, NG_SCHEMA_VERSION, rfc3339Nano, scalar, schemaVersion } from './ng-schema.ts'
-import type { Plan } from './plan.ts'
+import { all, createDatabase, migrate, NG_SCHEMA_VERSION, NG_VERSION, rfc3339Nano, scalar, schemaVersion } from './ng-schema.ts'
+import { MAX_SOURCE_REF_BYTES, type Plan } from './plan.ts'
 import type { Note } from './types.ts'
 import { errorMessage, randomBytes, toHex } from './util.ts'
 
@@ -64,8 +64,8 @@ export function readBoxLanguages(db: Database): { language: string; admin_langua
 }
 
 /**
- * box.settings of a fresh box: NG's defaults with the language and the volumes of the conversion. NG checks the
- * stored object as it is when it restores a backup, so every value must be present.
+ * box.settings of a fresh box: NG's defaults with the language and the volumes of the conversion. NG fills in only a
+ * few newer display values when it restores a backup and then validates the object, so every value must be present.
  */
 export function boxSettings(plan: Pick<Plan, 'language' | 'audio'>): Record<string, unknown> {
   const defaults = NG_DEFAULT_BOX_SETTINGS
@@ -88,7 +88,7 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
   try {
     if (options.base) {
       const from = migrate(db, now)
-      if (from < NG_SCHEMA_VERSION) notes.push({ level: 'info', text: `The NG backup's database was upgraded from schema ${from} to ${NG_SCHEMA_VERSION} (NG 1.1.0), as NG does at start.` })
+      if (from < NG_SCHEMA_VERSION) notes.push({ level: 'info', text: `The NG backup's database was upgraded from schema ${from} to ${NG_SCHEMA_VERSION} (NG ${NG_VERSION}), as NG does at start.` })
       if (from > NG_SCHEMA_VERSION) notes.push({ level: 'warning', text: `The NG backup comes from a newer NG version (schema ${from}); this converter knows schema ${NG_SCHEMA_VERSION}. The content is added with the columns it knows.` })
     }
     db.run('PRAGMA foreign_keys=ON')
@@ -176,7 +176,15 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
         const rowIds = new Map(category.rows.map((row) => [row, (row.id = nextId('media'))]))
         for (const row of category.rows) {
           const rowId = rowIds.get(row) ?? ''
-          if (row.members) row.source_ref = JSON.stringify(row.members.map((m) => rowIds.get(m)))
+          if (row.members) {
+            row.source_ref = JSON.stringify(row.members.map((m) => rowIds.get(m)))
+            // NG takes a source of at most 2048 bytes: a tile with that many kinds of media keeps them as rows of their own
+            if (row.source_ref.length > MAX_SOURCE_REF_BYTES) {
+              row.id = ''
+              notes.push({ level: 'warning', text: `"${row.label}" holds too many media for one NG collection (${row.members.length}); they are shown one by one in the category, and RFID cards of the tile itself are left out.` })
+              continue
+            }
+          }
           insertNode.run([
             rowId,
             categoryId,
@@ -230,7 +238,9 @@ export function writeDatabase(SQL: SqlJsStatic, plan: Plan, options: WriteOption
             continue
           }
         }
-        insertCard.run([`rfid-${toHex(randomBytes(12))}`, null, card.tag_uid, card.target_type, targetId, stamp, stamp])
+        // NG names a binding after its card (store/rfid.go); an id that is taken already gets a random one
+        const taken = scalar(db, 'SELECT count(*) FROM rfid_bindings WHERE id=?', [`rfid-${card.tag_uid}`])
+        insertCard.run([taken ? `rfid-${toHex(randomBytes(12))}` : `rfid-${card.tag_uid}`, null, card.tag_uid, card.target_type, targetId, stamp, stamp])
         cardsWritten++
       }
     } finally {

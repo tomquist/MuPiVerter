@@ -29,7 +29,7 @@ const SORT_MODES: Record<string, string> = {
 }
 
 const MAX_LABEL_BYTES = 160
-const MAX_SOURCE_REF_BYTES = 2048
+export const MAX_SOURCE_REF_BYTES = 2048
 const ARTWORK_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif'])
 // NG leaves these out of its own backups (unfinished files)
 const isUnfinished = (name: string) => name.endsWith('.part') || name.includes('/.tmp-') || name.startsWith('.tmp-')
@@ -51,7 +51,7 @@ function spotifyId(value: unknown, kind?: SpotifyType): string {
 /** "04a1-b2:c3" -> "04A1B2C3"; '' if it is no UID. */
 export function normalizeUid(value: unknown): string {
   const uid = String(value ?? '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase()
-  return /^[0-9A-F]{4,64}$/.test(uid) ? uid : ''
+  return /^[0-9A-F]{4,40}$/.test(uid) ? uid : '' // NG takes at most 40 hex digits
 }
 
 /** Library folder of a Classic local medium ("audiobook/Artist/Album"), or ''. */
@@ -580,7 +580,7 @@ export async function buildPlan(classic: ClassicBackup, options: PlanOptions): P
       for (const it of g.radio) {
         if (it.kind !== 'radio') continue
         const station: Station = {
-          id: uuidv4(),
+          id: `radio-${uuidv4()}`, // as NG names its stations (store/radio.go)
           name: label(it.name, it.url),
           display_name: label(it.name, it.url),
           stream_url: it.url,

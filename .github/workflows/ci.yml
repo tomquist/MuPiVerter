@@ -67,7 +67,8 @@ jobs:
 
   # Restores converted backups (from Node and from the browsers) into the real MuPiBox NG server: the official
   # release binary (arm64 only), run with NG's simulated audio backend. "stable" is the release pinned in
-  # test/ng-release.json and must pass; "test" is NG's current test release, an early warning only.
+  # test/ng-release.json and "previous" the stable release before it (boxes not updated yet): both must pass.
+  # "test" is NG's current test release, an early warning only.
   ng-real:
     name: restore and play in MuPiBox NG (${{ matrix.channel }})
     needs: browser
@@ -75,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, test]
+        channel: [stable, previous, test]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -92,9 +93,10 @@ jobs:
         env:
           CHANNEL: ${{ matrix.channel }}
         run: |
-          if [ "$CHANNEL" = stable ]; then
-            VERSION=$(jq -r .version test/ng-release.json)
-            SHA256=$(jq -r .sha256 test/ng-release.json)
+          if [ "$CHANNEL" = stable ] || [ "$CHANNEL" = previous ]; then
+            PIN=$([ "$CHANNEL" = stable ] && echo . || echo .previous)
+            VERSION=$(jq -r "$PIN.version" test/ng-release.json)
+            SHA256=$(jq -r "$PIN.sha256" test/ng-release.json)
             URL="https://releases.mupibox.de/releases/$VERSION/mupibox-ng-$VERSION-linux-arm64.tar.gz"
           else
             CHANNEL_JSON=$(curl -fsSL --retry 3 "https://releases.mupibox.de/channels/$CHANNEL.json")
@@ -118,7 +120,7 @@ jobs:
           sudo ip addr add 192.0.2.10/32 dev lo
       - name: Restore and play in MuPiBox NG ${{ steps.ng.outputs.version }}
         id: restore
-        continue-on-error: ${{ matrix.channel != 'stable' }}
+        continue-on-error: ${{ matrix.channel == 'test' }}
         run: |
           mkdir -p "$NG_OUT"
           node --test --test-reporter=spec --test-reporter-destination=stdout \
@@ -129,7 +131,7 @@ jobs:
           BROWSER_BACKUPS: ${{ runner.temp }}/browser-backups
           NG_CARD_READER: /dev/input/event250
           NG_MEDIA_HOST: 192.0.2.10
-      - if: steps.restore.outcome == 'failure' && matrix.channel != 'stable'
+      - if: steps.restore.outcome == 'failure' && matrix.channel == 'test'
         run: echo "::warning title=MuPiBox NG ${{ steps.ng.outputs.version }} (${{ matrix.channel }})::Converted backups fail with NG's ${{ matrix.channel }} release. Check the job log before NG releases it."
       - name: Drift report
         if: always() && steps.ng.outcome == 'success'
@@ -156,7 +158,7 @@ jobs:
           STABLE=$(curl -fsSL --retry 3 https://releases.mupibox.de/channels/stable.json | jq -r .channels.stable.version)
           echo "pinned $PINNED, NG stable channel $STABLE"
           if [ "$STABLE" != "$PINNED" ]; then
-            echo "::error title=New MuPiBox NG release::NG $STABLE is out; the converter is verified against $PINNED. Update test/ng-release.json and regenerate src/ng-default-settings.ts (tools/ng-default-settings.ts)."
+            echo "::error title=New MuPiBox NG release::NG $STABLE is out; the converter is verified against $PINNED. Move the pin in test/ng-release.json (the old one becomes previous) and regenerate src/ng-schema-data.ts (tools/ng-schema.ts) and src/ng-default-settings.ts (tools/ng-default-settings.ts)."
             exit 1
           fi
 
