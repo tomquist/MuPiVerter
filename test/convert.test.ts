@@ -290,6 +290,22 @@ describe('conversion', () => {
     if (withGo) assert.ok((await ngsim(out.result)).ok)
   })
 
+  it('warns about what NG 1.1.2 keeps from playing: Spotify at first, podcasts with a login', async () => {
+    const of = async (lib: JsonObject[]) => {
+      const out = await convert({ SQL, classicFile: new Blob([JSON.stringify(lib)]), options: { language: 'de', adminPassword: PASSWORD }, now: NOW })
+      return { out, warnings: out.report.filter((n) => n.level === 'warning').map((n) => n.text) }
+    }
+    const podcast = (title: string, id: string) => ({ type: 'rss', category: 'music', artist: title, title, id })
+    const feeds = await of([podcast('Privat', 'https://user:geheim@example.org/feed.xml'), podcast('Offen', 'https://example.org/feed.xml?mail=a@b.de')])
+    assert.equal(feeds.warnings.length, 1, feeds.warnings.join('\n'))
+    assert.match(feeds.warnings[0]!, /^Podcast "Privat": its address holds a login/)
+    assert.ok(!JSON.stringify(feeds.out.report).includes('geheim'), 'the report does not show the password')
+    assert.equal(feeds.out.usesSpotify, false)
+    const spotify = await of([library[0]!])
+    assert.equal(spotify.out.usesSpotify, true)
+    assert.ok(spotify.warnings.some((w) => w.includes('keep Spotify locked')))
+  })
+
   it('merges into an NG backup (append): keeps its settings and cards, reuses categories', async () => {
     const first = await convert({ SQL, classicFile: await makeClassicZip({ media: false }), options: { language: 'de', adminPassword: PASSWORD }, now: NOW })
     const before = await readOutput(first.result)

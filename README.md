@@ -82,6 +82,9 @@ The guide's advice still holds:
   has worked through everyday use.
 - Sign in to Spotify and the other services again in NG, and set up NAS shares, parental control, buttons and
   GPIO again. MuPiVerter does not convert these settings.
+- NG 1.1.2 and newer keep Spotify locked until you enable it in the admin interface and confirm there that only
+  adults use the box; NG says to leave Spotify off on boxes for children. A restore does not carry this over, so
+  converted Spotify media and cards do not play until then.
 - Make an NG backup of the box once it runs.
 
 ### Two targets

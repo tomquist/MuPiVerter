@@ -52,6 +52,7 @@ const DE: Dictionary = {
   restore_3: '„Enthaltene Medien ebenfalls wiederherstellen“ anhaken, damit die Audiodateien kopiert werden.',
   restore_4: '„Nur Inhalte wiederherstellen“ ausgeschaltet lassen: nur eine vollständige Wiederherstellung übernimmt die RFID-Karten. („Nur Inhalte“ behält die Box-Einstellungen, lässt aber die Karten weg.)',
   restore_5: 'Wiederherstellen, dann mit dem Admin-Passwort anmelden und dich bei Spotify, Audible und anderen Diensten neu anmelden.',
+  restore_spotify: 'Dein Backup enthält Spotify-Medien: NG ab 1.1.2 sperrt Spotify, bis du es in der Admin-Oberfläche aktivierst und dort bestätigst, dass nur Erwachsene die Box nutzen. Auf Boxen für Kinder soll Spotify laut NG ausgeschaltet bleiben.',
   restore_guide: 'Umstieg von Classic (Dokumentation von MuPiBox NG)',
   restore_safe: 'Wie die offizielle Umstiegsanleitung rät: das Classic-Backup aufheben, NG zuerst auf einer zweiten SD-Karte ausprobieren und die Classic-Karte erst ausmustern, wenn NG im Alltag läuft.',
   report_title: 'Protokoll der Umwandlung',
@@ -325,6 +326,7 @@ function showResult(out: ConvertResult, savedToFile: boolean) {
     $('saved-note').hidden = true
   }
   $('restore-media-step').hidden = !out.manifest.includes_media
+  $('restore-spotify').hidden = !out.usesSpotify
 
   const report = $('report')
   report.replaceChildren()

@@ -112,12 +112,13 @@ jobs:
           "$RUNNER_TEMP/ng/bin/mupibox" -version
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       # A USB card reader as NG sees one is a key-event device at /dev/input/eventN: a named pipe there stands in for
-      # it. NG fetches podcast feeds only from public addresses, so the test's feed server gets a TEST-NET address.
+      # it. NG fetches podcast feeds only from public addresses and (from 1.1.2) refuses the documentation ranges too:
+      # the test's feed server gets one from 192.88.99.0/24, the retired 6to4 relay block that nobody uses any more.
       - name: Emulated card reader and media host
         run: |
           sudo mkdir -p /dev/input
           sudo mkfifo -m 666 /dev/input/event250
-          sudo ip addr add 192.0.2.10/32 dev lo
+          sudo ip addr add 192.88.99.10/32 dev lo
       - name: Restore and play in MuPiBox NG ${{ steps.ng.outputs.version }}
         id: restore
         continue-on-error: ${{ matrix.channel == 'test' }}
@@ -130,7 +131,7 @@ jobs:
           NG_OUT: ${{ runner.temp }}/ng-out
           BROWSER_BACKUPS: ${{ runner.temp }}/browser-backups
           NG_CARD_READER: /dev/input/event250
-          NG_MEDIA_HOST: 192.0.2.10
+          NG_MEDIA_HOST: 192.88.99.10
       - if: steps.restore.outcome == 'failure' && matrix.channel == 'test'
         run: echo "::warning title=MuPiBox NG ${{ steps.ng.outputs.version }} (${{ matrix.channel }})::Converted backups fail with NG's ${{ matrix.channel }} release. Check the job log before NG releases it."
       - name: Drift report

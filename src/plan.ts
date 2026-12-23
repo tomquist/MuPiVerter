@@ -35,6 +35,8 @@ const ARTWORK_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif'])
 const isUnfinished = (name: string) => name.endsWith('.part') || name.includes('/.tmp-') || name.startsWith('.tmp-')
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
+/** user:password@ before the host; the address itself never goes into the report */
+const LOGIN_IN_URL = /^https?:\/\/[^/?#]*@/i
 const httpURL = (v: string) => /^https?:\/\/[^\s/]+/i.test(v)
 
 /** A Spotify id from an id, a spotify: URI or an open.spotify.com link. */
@@ -616,6 +618,7 @@ export async function buildPlan(classic: ClassicBackup, options: PlanOptions): P
       } else if (it.kind === 'podcast') {
         row = newRow('podcast', { source_type: 'feed', source_ref: it.url, label: label(it.name, it.url) })
         report.count('podcasts')
+        if (LOGIN_IN_URL.test(it.url)) report.warn(`Podcast "${it.name || 'without a name'}": its address holds a login (user:password@…). NG 1.1.2 and newer refuse such addresses, so it does not play there.`)
       } else if (it.kind === 'ard') {
         const urn = it.urn ?? ''
         row = newRow('ard-sounds', { source_type: 'show', source_ref: urn, label: label(it.name, urn) })

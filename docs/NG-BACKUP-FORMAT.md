@@ -59,6 +59,10 @@ Go struct `backupManifest`: `format` int, `created_at` time, `version` string, `
    - `spotify_metadata_cache` is merged: only its portable catalog entries are taken over.
 3. A missing required table fails with "invalid backup database: missing table %s".
 
+From NG 1.1.2 on a full restore keeps the box's own `providers.spotify.enabled` and
+`providers.spotify.terms_accepted`. Spotify stays locked until both are set in NG's admin interface, which asks to
+confirm that only adults use the box. Converted Spotify media and cards are restored but do not play before that.
+
 `schema_migrations` is not restored: the box keeps its own schema and takes the columns it knows from the backup.
 That is why NG 1.1.0 (schema 28) restores a backup of NG 1.1.1 (schema 29), as long as the rows fit its tables
 (a Spotify `episode` item, new in 29, does not; the converter writes none).
@@ -173,5 +177,7 @@ id, context_id the folder id, item_index the track's place in NG's order of the 
   NG reads Linux `input_event` records from it, the UID in hex followed by Enter. Other readers are PN532
   (SPI, UART, GPIO UART) and RC522 (SPI). Cards play with `rfid.enabled` false; a box restored from a
   conversion has no reader selected.
-- NG refuses podcast feeds on loopback, private, link-local and unspecified addresses, so tests serve feeds from a
-  TEST-NET address.
+- NG refuses podcast feeds on loopback, private, link-local and unspecified addresses, and NG 1.1.2 also on reserved
+  ones (documentation ranges, carrier NAT …), so tests serve feeds from 192.88.99.10 (the retired 6to4 relay block).
+- NG 1.1.2 refuses feed addresses that hold a login (`https://user:password@…`): such a row restores but does not
+  play. The converter keeps it and warns.

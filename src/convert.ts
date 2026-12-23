@@ -50,6 +50,8 @@ export interface ConvertResult {
   result: Blob | null
   report: Note[]
   stats: Record<string, number>
+  /** the converted media or RFID cards include Spotify, which NG 1.1.2 and newer keep locked at first */
+  usesSpotify: boolean
   manifest: Manifest
   fileName: string
 }
@@ -250,10 +252,15 @@ export async function convert({
     if (db.cardsWritten && !base) {
       plan.report.info(`NG reads the ${db.cardsWritten} RFID card(s) once its card reader is connected under Settings → Hardware → RFID.`)
     }
+    const usesSpotify = !!plan.report.stats.spotifyItems || plan.rfid.some((c) => c.target_type.startsWith('spotify-'))
+    if (usesSpotify) {
+      plan.report.warn('NG 1.1.2 and newer keep Spotify locked, whatever the backup holds, until you enable it in the admin interface and confirm there that only adults use the box. NG says to leave Spotify off on boxes for children. Until then the converted Spotify media and cards do not play.')
+    }
     return {
       result,
       report: plan.report.entries,
       stats: plan.report.stats,
+      usesSpotify,
       manifest,
       fileName: outputFileName(now),
     }

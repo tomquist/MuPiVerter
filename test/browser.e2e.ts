@@ -125,6 +125,8 @@ for (const name of browsers) {
       const report = (await page.textContent('#report')) ?? ''
       assert.ok(report.includes('Startup volume 40 and maximum volume 80'), report)
       assert.ok(!report.includes('ARD shows were not taken over'), 'ARD lookup went through')
+      assert.ok(await page.isVisible('#restore-spotify'), 'the hint on Spotify')
+      assert.match((await page.textContent('#restore-spotify')) ?? '', /sperrt Spotify/)
       await checkWithNgsim(saved)
       await checkWithNgsim(saved, { contentsOnly: true })
       assert.deepEqual(errors, [])

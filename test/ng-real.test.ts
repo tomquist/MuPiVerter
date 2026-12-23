@@ -23,7 +23,7 @@ const OUT = process.env.NG_OUT ?? ''
 const servers: NgServer[] = []
 // a named pipe at /dev/input/eventN that stands in for a USB card reader (CI creates it); card tests are skipped without
 const CARD_READER = process.env.NG_CARD_READER ?? ''
-// NG fetches podcast feeds only from public addresses (no loopback, private or link-local): CI puts a TEST-NET address
+// NG fetches podcast feeds only from public addresses (no loopback, private, link-local or reserved): CI puts 192.88.99.10
 // on the loopback interface for this; without it the first external IPv4 address of the machine is used
 const MEDIA_HOST = process.env.NG_MEDIA_HOST ?? externalAddress()
 
