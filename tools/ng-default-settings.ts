@@ -38,6 +38,9 @@ const out = `// The box settings MuPiBox NG ${ngVersion} (schema ${version}) wri
 // do not edit by hand. When NG restores a backup it fills in only a few newer display values (store.go,
 // normalizeBoxSettings) and then validates box.settings, so a converted backup carries all of them.
 
+/** the NG release these settings are from: the newest one looked at, which may be a test release (older NG ignores settings it does not know) */
+export const NG_SETTINGS_VERSION = '${ngVersion}'
+
 export const NG_DEFAULT_BOX_SETTINGS = ${JSON.stringify(settings, null, 2)} as const
 `
 fs.writeFileSync(path.join(root, 'src', 'ng-default-settings.ts'), out)

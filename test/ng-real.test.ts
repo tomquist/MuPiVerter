@@ -9,7 +9,7 @@ import { after, describe, it } from 'node:test'
 
 import type { Database } from 'sql.js'
 import { convert, LANGUAGES } from '../src/convert.ts'
-import { NG_DEFAULT_BOX_SETTINGS } from '../src/ng-default-settings.ts'
+import { NG_DEFAULT_BOX_SETTINGS, NG_SETTINGS_VERSION } from '../src/ng-default-settings.ts'
 import { shortHash } from '../src/util.ts'
 import { all, createDatabase, scalar, schemaVersion } from '../src/ng-schema.ts'
 import { NG_SCHEMA_VERSION } from '../src/ng-schema-data.ts'
@@ -133,7 +133,7 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
   })
 
   // What tools/ng-drift.ts turns into a GitHub issue: how this NG differs from the release the converter is verified
-  // against. The pinned release must match exactly; other releases (NG's test channel) only report it.
+  // against. The converter follows the newest release it was updated for, which may be one of NG's test channel.
   it('reports how this NG differs from the converter', async () => {
     const ng = await server('drift')
     await ng.setPassword('Vorher123')
@@ -152,13 +152,15 @@ describe('restore into the real NG server', { skip: !NG_DIR && 'NG_DIR is not se
     ours.close()
     const tables = [...ngLayout.filter((l) => !converterLayout.includes(l)).map((l) => `NG only: ${l}`), ...converterLayout.filter((l) => !ngLayout.includes(l)).map((l) => `converter only: ${l}`)]
     const fresh = JSON.parse(String(await backupSetting(own, 'box.settings')))
-    const drift = { version, pinned: PINNED.version, schema, converterSchema: NG_SCHEMA_VERSION, settings: settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh) }
+    const drift = { version, basis: NG_SETTINGS_VERSION, schema, converterSchema: NG_SCHEMA_VERSION, settings: settingsDrift(NG_DEFAULT_BOX_SETTINGS, fresh) }
     keep('drift.json', drift)
     keep('schema-diff.json', tables)
     if (version === PINNED.version) {
-      assert.equal(schema, NG_SCHEMA_VERSION, 'NG creates another schema than the converter writes')
-      assert.deepEqual(tables, [], 'NG creates other tables or columns than the converter writes')
-      assert.deepEqual(drift.settings, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
+      // the converter may be ahead of the pinned release, never behind it
+      assert.ok(schema <= NG_SCHEMA_VERSION, 'NG creates a newer schema than the converter writes')
+      if (schema === NG_SCHEMA_VERSION) assert.deepEqual(tables, [], 'NG creates other tables or columns than the converter writes')
+      const behind = version === NG_SETTINGS_VERSION ? drift.settings : drift.settings.filter((line) => line.includes(': (missing) → '))
+      assert.deepEqual(behind, [], 'src/ng-default-settings.ts is out of date: regenerate it with tools/ng-default-settings.ts')
     }
   })
 

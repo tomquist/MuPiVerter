@@ -16,7 +16,8 @@ const PINNED = JSON.parse(fs.readFileSync(new URL('../test/ng-release.json', imp
 /** What test/ng-real.test.ts writes to drift.json. */
 interface Drift {
   version: string
-  pinned: string
+  /** the NG release the converter's settings template and schema are from (may be a test release) */
+  basis: string
   schema: number
   converterSchema: number
   settings: string[]
@@ -84,6 +85,17 @@ function report(dir: string) {
 
 // ---- findings -----------------------------------------------------------------------------------------------------
 
+/** Whether NG release a is older than b ("1.1.1" < "1.1.2-test.8" < "1.1.2-test.10" < "1.1.2"). */
+export function olderThan(a: string, b: string): boolean {
+  const parse = (v: string) => {
+    const [main = '', test] = v.split('-test.')
+    return [...main.split('.').map(Number), test === undefined ? Infinity : Number(test)]
+  }
+  const [x, y] = [parse(a), parse(b)]
+  const i = x.findIndex((n, k) => n !== y[k])
+  return i >= 0 && x[i]! < (y[i] ?? 0)
+}
+
 /** Markdown sections, one per kind of drift, for one channel's result (none: nothing to do). */
 export function findingsOf(r: Result): string[] {
   const out: string[] = []
@@ -92,12 +104,12 @@ export function findingsOf(r: Result): string[] {
     out.push(`### Real-NG tests fail (${r.channel} channel)\n\n${list}\n\nThe converted backups do not restore or play as expected in this NG release. The job log and the \`ng-real-${r.channel}\` artifact (NG's answers and logs) show why.`)
   }
   const d = r.drift
-  // the release before the pinned one: an older schema and other default settings are expected, only failures count
-  if (r.channel === 'previous') return out
   if (!d) {
     if (!out.length) out.push(`### No drift report (${r.channel} channel)\n\nThe tests wrote no drift.json; see the job log.`)
     return out
   }
+  // older than what the converter follows: another schema and other default settings are expected, only failures count
+  if (olderThan(d.version, d.basis)) return out
   if (d.schema !== d.converterSchema) {
     out.push(
       `### Database schema ${d.schema} (converter: ${d.converterSchema})\n\n` +
@@ -109,11 +121,12 @@ export function findingsOf(r: Result): string[] {
   if (d.settings.length) {
     out.push(
       `### Default box settings differ (${d.settings.length})\n\n` +
-        `Template (\`src/ng-default-settings.ts\`, from NG ${d.pinned}) → this NG:\n\n` +
+        `Template (\`src/ng-default-settings.ts\`, from NG ${d.basis}) → this NG:\n\n` +
         d.settings.map((line) => `- \`${line}\``).join('\n') +
         `\n\nFresh conversions store the template as their box settings, and NG checks them as stored when it restores ` +
-        'them. Once this release is the pinned one, regenerate the template from a fresh backup of it: ' +
-        '`node tools/ng-default-settings.ts <backup.zip>`.',
+        'them. Regenerate the template from a fresh backup of this release: `node tools/ng-default-settings.ts ' +
+        '<backup.zip>` (`ng-own-backup.zip` in the job\'s artifact). Older NG ignores settings it does not know; the ' +
+        'tests with the stable and the previous release show whether they still accept the result.',
     )
   }
   return out
@@ -186,7 +199,7 @@ async function issues(dirs: string[]) {
     `(${[...e.channels].join(', ')} channel). The converter is verified against NG ${PINNED.version}.\n\n` +
     (passed.get(version)
       ? '**The real-NG tests pass with this release:** converted backups restore, play and their RFID cards work. ' +
-        'Nothing is broken for users yet; the sections below are what to update once this release is the pinned one.\n\n'
+        'Nothing is broken for users; the sections below are what the converter does not follow yet.\n\n'
       : '') +
     `${e.sections.join('\n\n')}\n\n---\n_Last checked by ${run} on ${today}. This issue is kept up to date and closed ` +
     'when the drift is gone._'
@@ -215,7 +228,7 @@ async function issues(dirs: string[]) {
   }
 
   // close what is fixed, and issues of versions no channel offers any more (only when every channel reported)
-  const complete = results.length >= 2
+  const complete = ['stable', 'previous', 'test'].every((channel) => results.some((r) => r.channel === channel))
   for (const issue of open) {
     const version = versionOf(issue)
     if (!version || found.has(version)) continue

@@ -89,7 +89,7 @@ The guide's advice still holds:
 
 ### Two targets
 
-- **New NG backup:** for a new box. The settings are NG 1.1.1's defaults with the chosen language, the Classic
+- **New NG backup:** for a new box. The settings are NG's current defaults with the chosen language, the Classic
   volumes and an admin password (stored as NG's PBKDF2 hash). Restore it normally, not "contents only", so that the RFID cards are taken over.
 - **Merge into a backup of my NG box** (recommended for a box that is already set up). Download a configuration
   backup in NG, then let MuPiVerter add the Classic content (or replace NG's categories and media). Everything
@@ -122,7 +122,8 @@ The converter:
     playback. Spotify, Audible and ARD cards must reach their provider, which has no account in CI;
   - the same tests also run against NG's `test` channel, on every push and daily. Each run writes a drift report:
     failed tests, the database schema a fresh NG creates, and how NG's default box settings differ from the
-    converter's template. When an NG release differs, or NG's `stable` channel moves past the pinned release, CI
+    converter's template. The converter follows the newest NG, test releases included; older NG ignores settings it
+    does not know. When an NG release has something the converter does not follow yet, or NG's `stable` channel moves past the pinned release, CI
     opens a GitHub issue with the label `ng-drift` ([tools/ng-drift.ts](tools/ng-drift.ts)). It keeps the issue up
     to date and closes it once the drift is gone.
 - is also tested offline by `tools/ngsim`, a Go program that replays NG's restore with the libraries NG uses

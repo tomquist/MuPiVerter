@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { failedTests, findingsOf } from '../tools/ng-drift.ts'
+import { failedTests, findingsOf, olderThan } from '../tools/ng-drift.ts'
 
-const drift = { version: '1.1.1-test.27', pinned: '1.1.0', schema: 28, converterSchema: 28, settings: [] as string[] }
+const drift = { version: '1.1.1-test.27', basis: '1.1.0', schema: 28, converterSchema: 28, settings: [] as string[] }
 
 describe('ng-drift', () => {
+  it('orders NG releases', () => {
+    const order = ['1.1.0', '1.1.1-test.30', '1.1.1', '1.1.2-test.8', '1.1.2-test.10', '1.1.2', '1.2.0-test.1', '1.10.0']
+    order.forEach((a, i) => order.forEach((b, k) => assert.equal(olderThan(a, b), i < k, `${a} < ${b}`)))
+  })
+
   it('reads the failed tests of a junit report', () => {
     const junit = `<?xml version="1.0" encoding="utf-8"?>
 <testsuites>
@@ -38,8 +43,8 @@ describe('ng-drift', () => {
     assert.match(findings[2]!, /Default box settings differ \(1\)[\s\S]*display\.layout_mode/)
   })
 
-  it('reports only failures for the release before the pinned one', () => {
-    const old = { ...drift, version: '1.1.0', schema: 28, converterSchema: 29, settings: ['display.layout_mode: "landscape" → (missing)'] }
+  it('reports only failures for releases older than the one the converter follows', () => {
+    const old = { ...drift, version: '1.1.0', basis: '1.1.2-test.8', schema: 28, converterSchema: 29, settings: ['display.layout_mode: "landscape" → (missing)'] }
     assert.deepEqual(findingsOf({ channel: 'previous', outcome: 'success', version: '1.1.0', drift: old, failed: [] }), [])
     const findings = findingsOf({ channel: 'previous', outcome: 'failure', version: '1.1.0', drift: old, failed: ['restores a converted full backup'] })
     assert.equal(findings.length, 1)
